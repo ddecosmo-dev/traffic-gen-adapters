@@ -2,7 +2,7 @@
 split_utils.py
 Provide deterministic selection and manifest utilities.
 
-Supports reproducible Argoverse 2 5% split generation, archive-path validation,
+Supports reproducible Argoverse 2 split generation, archive-path validation,
 and manifest serialization.
 
 @author: Devin
@@ -20,6 +20,7 @@ import math
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from pathlib import PurePosixPath
 
@@ -29,6 +30,99 @@ from pathlib import PurePosixPath
 # ==============================================================================
 
 SUBSET_FRACTION = 0.05
+PUBLISHED_SPLITS = ("train", "val", "test")
+
+
+@dataclass(frozen=True)
+class SplitSpec:
+    """Describe a published split and its official AV2 source.
+
+    The published test set intentionally comes from the base Argoverse 2
+    validation split, not the official Argoverse 2 test split.
+    """
+
+    source_split: str
+    fraction: float
+    percentage_directory: str
+
+
+SPLIT_SPECS = {
+    "train": SplitSpec(
+        source_split="train",
+        fraction=0.05,
+        percentage_directory="05_percent",
+    ),
+    "val": SplitSpec(
+        source_split="val",
+        fraction=0.05,
+        percentage_directory="05_percent",
+    ),
+    "test": SplitSpec(
+        source_split="val",
+        fraction=0.10,
+        percentage_directory="10_percent",
+    ),
+}
+
+
+def split_spec(split: str) -> SplitSpec:
+    """Return the source and storage definition for a published split.
+
+    Args:
+        split: Published split name: ``train``, ``val``, or ``test``.
+
+    Returns:
+        Immutable split definition.
+
+    Raises:
+        ValueError: The published split name is unknown.
+    """
+
+    try:
+        return SPLIT_SPECS[split]
+    except KeyError as error:
+        choices = ", ".join(PUBLISHED_SPLITS)
+        raise ValueError(
+            f"Unknown published split {split!r}; expected one of: {choices}"
+        ) from error
+
+
+def published_data_path(dataset_root: Path, split: str) -> Path:
+    """Resolve the raw scenario directory for a published split.
+
+    This routes train and validation to ``05_percent`` and test to
+    ``10_percent``.
+
+    Args:
+        dataset_root: Root of the generated AV2 subset dataset.
+        split: Published split name.
+
+    Returns:
+        Directory containing the split's scenario directories.
+    """
+
+    spec = split_spec(split)
+    return dataset_root / spec.percentage_directory / split / "raw"
+
+
+def published_manifest_path(dataset_root: Path, split: str) -> Path:
+    """Resolve the manifest path for a published split.
+
+    Args:
+        dataset_root: Root of the generated AV2 subset dataset.
+        split: Published split name.
+
+    Returns:
+        Newline-delimited manifest path for the requested split.
+    """
+
+    spec = split_spec(split)
+    return (
+        dataset_root
+        / "manifests"
+        / spec.percentage_directory
+        / f"{split}.txt"
+    )
 
 
 # ==============================================================================
@@ -95,6 +189,73 @@ def deterministic_subset(
         raise ValueError(f"No scenarios found for split {split!r}")
 
     return ranked[: math.ceil(len(ranked) * fraction)]
+
+
+def deterministic_disjoint_subsets(
+    scenario_ids: Iterable[str],
+    *,
+    split: str,
+    seed: int,
+    fractions: Mapping[str, float],
+) -> dict[str, list[str]]:
+    """Create deterministic, non-overlapping subsets from one source split.
+
+    Subsets receive consecutive slices of a single deterministic ranking in
+    mapping iteration order. This allows validation and test data to come from
+    the same official split without sharing scenarios.
+
+    Args:
+        scenario_ids: Scenario identifiers available in the official split.
+        split: Official split name used for deterministic ranking.
+        seed: Experiment seed used for deterministic ranking.
+        fractions: Output split names mapped to their source-data fractions.
+
+    Returns:
+        Output split names mapped to deterministically selected scenario IDs.
+
+    Raises:
+        ValueError: No scenario IDs or output fractions are provided.
+        ValueError: A fraction is outside ``(0, 1]`` or their sum exceeds one.
+        ValueError: Ceil rounding requests more scenarios than are available.
+    """
+
+    if not fractions:
+        raise ValueError("At least one output fraction is required")
+
+    invalid_fractions = {
+        name: fraction
+        for name, fraction in fractions.items()
+        if not 0 < fraction <= 1
+    }
+    if invalid_fractions:
+        raise ValueError(
+            "Subset fractions must be in (0, 1], received "
+            f"{invalid_fractions}"
+        )
+    if sum(fractions.values()) > 1:
+        raise ValueError("The sum of disjoint subset fractions cannot exceed 1")
+
+    ranked = deterministic_rank(scenario_ids, split=split, seed=seed)
+    if not ranked:
+        raise ValueError(f"No scenarios found for split {split!r}")
+
+    subset_sizes = {
+        name: math.ceil(len(ranked) * fraction)
+        for name, fraction in fractions.items()
+    }
+    if sum(subset_sizes.values()) > len(ranked):
+        raise ValueError(
+            "Ceil-rounded disjoint subsets require more scenarios than are "
+            f"available in split {split!r}"
+        )
+
+    subsets: dict[str, list[str]] = {}
+    start = 0
+    for name, size in subset_sizes.items():
+        stop = start + size
+        subsets[name] = ranked[start:stop]
+        start = stop
+    return subsets
 
 
 # ==============================================================================

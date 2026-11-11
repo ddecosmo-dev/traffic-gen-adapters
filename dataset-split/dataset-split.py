@@ -1,9 +1,11 @@
 """
 dataset-split.py
-Build a deterministic 5% Argoverse 2 Motion Forecasting dataset.
+Build deterministic Argoverse 2 Motion Forecasting experiment splits.
 
 Downloads official split archives into temporary storage, extracts only the
-selected scenarios, and publishes a compact dataset for adapter experiments.
+selected scenarios, and publishes compact train, validation, and test data for
+adapter experiments. Test scenarios come from official validation data and do
+not overlap the published validation split.
 
 @author: Devin
 """
@@ -39,7 +41,12 @@ if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from utils.split_utils import (
+    PUBLISHED_SPLITS,
+    SPLIT_SPECS,
+    deterministic_disjoint_subsets,
     deterministic_subset,
+    published_data_path,
+    published_manifest_path,
     scenario_id_from_tar_member,
     validate_scenario_directory,
     write_manifest,
@@ -51,21 +58,24 @@ from utils.split_utils import (
 # Dataset Configuration
 # ==============================================================================
 
-OFFICIAL_SPLITS = ("train", "val", "test")
+SOURCE_SPLITS = tuple(
+    dict.fromkeys(spec.source_split for spec in SPLIT_SPECS.values())
+)
 BASE_URL = "https://s3.amazonaws.com/argoverse/datasets/av2/tars/motion-forecasting"
 DOWNLOAD_CHUNK_SIZE = 16 * 1024 * 1024
 EXPECTED_SCENARIO_COUNTS = {
     "train": 199_908,
     "val": 24_988,
-    "test": 24_984,
 }
 
-CLI_DESCRIPTION = """Build a deterministic 5% Argoverse 2 Motion Forecasting dataset.
+CLI_DESCRIPTION = """Build deterministic Argoverse 2 Motion Forecasting splits.
 
-The official split archives are downloaded one at a time into a script-owned
-staging directory. The tar is scanned without unpacking the full dataset; only
-the selected 5% is extracted. Full archives and all staging data are removed in
-``finally`` blocks, including after failures.
+The official train and validation archives are downloaded one at a time into a
+script-owned staging directory. The tar is scanned without unpacking the full
+dataset. The published train and validation splits contain 5% of their official
+sources. The published test split contains a separate 10% of official validation
+data and has no overlap with published validation. Full archives and all staging
+data are removed in ``finally`` blocks, including after failures.
 """
 
 
@@ -92,9 +102,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--splits",
         nargs="+",
-        choices=OFFICIAL_SPLITS,
-        default=list(OFFICIAL_SPLITS),
-        help="Official AV2 splits to include (default: train val test).",
+        choices=PUBLISHED_SPLITS,
+        default=list(PUBLISHED_SPLITS),
+        help="Published splits to include (default: train val test).",
     )
     parser.add_argument(
         "--retries",
@@ -137,7 +147,12 @@ def remote_size(url: str) -> int | None:
         return None
 
 
-def download_with_resume(url: str, destination: Path, retries: int) -> None:
+def download_with_resume(
+    url: str,
+    destination: Path,
+    retries: int,
+    retained_fraction: float,
+) -> None:
     """Download an archive and resume partial transfers when supported.
 
     Verifies available disk space and the final file size when the server
@@ -148,6 +163,7 @@ def download_with_resume(url: str, destination: Path, retries: int) -> None:
         url: Archive URL to download.
         destination: Temporary path for the downloaded archive.
         retries: Maximum number of download attempts.
+        retained_fraction: Fraction of the archive expected to be extracted.
 
     Raises:
         OSError: The destination lacks enough free space.
@@ -159,11 +175,11 @@ def download_with_resume(url: str, destination: Path, retries: int) -> None:
 
     if expected_size is not None:
         existing_size = destination.stat().st_size if destination.exists() else 0
-        # Reserve space for the remaining archive, the selected 5%, and
+        # Reserve space for the remaining archive, the selected data, and
         # filesystem overhead. Retained splits are included in reported usage.
         required_free = (
             max(0, expected_size - existing_size)
-            + math.ceil(expected_size * 0.05)
+            + math.ceil(expected_size * retained_fraction)
             + 1024**3
         )
         available_free = shutil.disk_usage(destination.parent).free
@@ -310,7 +326,7 @@ def extract_selected(
         archive_path: Local path to the official split archive.
         extraction_root: Temporary directory that receives extracted members.
         split: Official split name expected at the archive root.
-        scenario_ids: Scenario IDs selected for the 5% dataset.
+        scenario_ids: Scenario IDs selected for the published dataset.
 
     Returns:
         Directory containing the extracted scenarios for ``split``.
@@ -364,31 +380,31 @@ def materialize_split(
     split: str,
     scenario_ids: list[str],
 ) -> None:
-    """Publish the 5% dataset for one official split.
+    """Publish one selected dataset split.
 
     Selected scenarios are moved from extraction scratch into the completed
     publish tree.
 
     Args:
-        publish_root: Temporary root for the completed 5% dataset layout.
+        publish_root: Temporary root for the completed dataset layout.
         extracted_split_root: Directory containing selected source scenarios.
-        split: Official split being materialized.
-        scenario_ids: Scenario IDs selected for the 5% dataset.
+        split: Output split being materialized.
+        scenario_ids: Scenario IDs selected for the output split.
 
     Raises:
         OSError: A scenario cannot be moved into the publish tree.
     """
 
-    five_raw_root = publish_root / "05_percent" / split / "raw"
-    five_raw_root.mkdir(parents=True, exist_ok=True)
+    raw_root = published_data_path(publish_root, split)
+    raw_root.mkdir(parents=True, exist_ok=True)
 
     for scenario_id in scenario_ids:
         source = extracted_split_root / scenario_id
-        destination = five_raw_root / scenario_id
+        destination = raw_root / scenario_id
         shutil.move(str(source), str(destination))
 
     write_manifest(
-        publish_root / "manifests" / "05_percent" / f"{split}.txt",
+        published_manifest_path(publish_root, split),
         scenario_ids,
     )
 
@@ -402,19 +418,20 @@ def validate_published_subset(
     """Validate scenario membership for one published split.
 
     Args:
-        publish_root: Temporary root containing the 5% dataset.
-        split: Official split being validated.
-        scenario_ids: Expected scenario IDs for the 5% dataset.
+        publish_root: Temporary root containing the selected dataset.
+        split: Published split being validated.
+        scenario_ids: Expected scenario IDs for the published split.
 
     Raises:
         RuntimeError: A published directory does not match its manifest.
     """
 
-    raw_root = publish_root / "05_percent" / split / "raw"
+    raw_root = published_data_path(publish_root, split)
     actual_ids = sorted(path.name for path in raw_root.iterdir() if path.is_dir())
     if sorted(scenario_ids) != actual_ids:
         raise RuntimeError(
-            f"05_percent/{split}: expected {len(scenario_ids)} scenarios, "
+            f"{raw_root.relative_to(publish_root)}: expected "
+            f"{len(scenario_ids)} scenarios, "
             f"found {len(actual_ids)}"
         )
 
@@ -427,9 +444,10 @@ def validate_published_subset(
 def build_subsets(args: argparse.Namespace) -> Path:
     """Build and atomically publish all requested dataset subsets.
 
-    Downloads one official split at a time, extracts only the selected 5%,
-    validates the published layout, and removes the full archive immediately.
-    The script-owned staging directory is removed on success and failure.
+    Downloads one required official source split at a time, extracts only the
+    selected scenarios, validates the published layout, and removes the full
+    archive immediately. The script-owned staging directory is removed on
+    success and failure.
 
     Args:
         args: Parsed command-line configuration for the build.
@@ -458,67 +476,125 @@ def build_subsets(args: argparse.Namespace) -> Path:
     )
     publish_root = staging_root / "publish"
     publish_root.mkdir()
+    split_metadata: dict[str, object] = {}
     metadata: dict[str, object] = {
         "dataset": "Argoverse 2 Motion Forecasting",
         "seed": args.seed,
-        "selection": "SHA-256 rank with a ceil-rounded 5% prefix",
-        "splits": {},
+        "selection": (
+            "SHA-256 rank with ceil-rounded subsets: 5% of official train; "
+            "first 5% of official val for validation; next disjoint 10% of "
+            "official val for test"
+        ),
+        "splits": split_metadata,
     }
+    requested_splits = set(args.splits)
 
     try:
-        for split in args.splits:
-            print(f"Building {split} subsets", flush=True)
-            archive_path = staging_root / f"{split}.tar"
-            extraction_root = staging_root / "extracted" / split
-            url = f"{BASE_URL}/{split}.tar"
+        for source_split in SOURCE_SPLITS:
+            output_splits = [
+                split
+                for split in PUBLISHED_SPLITS
+                if split in requested_splits
+                and SPLIT_SPECS[split].source_split == source_split
+            ]
+            if not output_splits:
+                continue
+
+            output_names = ", ".join(output_splits)
+            print(
+                f"Building {output_names} from official {source_split}",
+                flush=True,
+            )
+            archive_path = staging_root / f"{source_split}.tar"
+            extraction_root = staging_root / "extracted" / source_split
+            url = f"{BASE_URL}/{source_split}.tar"
+            retained_fraction = sum(
+                SPLIT_SPECS[split].fraction
+                for split in output_splits
+            )
             try:
                 print(f"  downloading {url}", flush=True)
-                download_with_resume(url, archive_path, args.retries)
+                download_with_resume(
+                    url,
+                    archive_path,
+                    args.retries,
+                    retained_fraction,
+                )
                 print("  scanning scenario IDs", flush=True)
-                scenario_ids = archive_scenario_ids(archive_path, split)
+                scenario_ids = archive_scenario_ids(archive_path, source_split)
 
-                expected_count = EXPECTED_SCENARIO_COUNTS[split]
+                expected_count = EXPECTED_SCENARIO_COUNTS[source_split]
                 if (
                     len(scenario_ids) != expected_count
                     and not args.allow_count_mismatch
                 ):
                     raise RuntimeError(
-                        f"{split}: expected {expected_count} scenarios, "
+                        f"{source_split}: expected {expected_count} scenarios, "
                         f"archive contains {len(scenario_ids)}. Use "
                         "--allow-count-mismatch only after verifying the source."
                     )
 
-                five_ids = deterministic_subset(
-                    scenario_ids,
-                    split=split,
-                    seed=args.seed,
-                )
+                if source_split == "train":
+                    selected_by_split = {
+                        "train": deterministic_subset(
+                            scenario_ids,
+                            split=source_split,
+                            seed=args.seed,
+                            fraction=SPLIT_SPECS["train"].fraction,
+                        )
+                    }
+                else:
+                    # Always reserve validation's first 5% when selecting test,
+                    # even if only test was requested. This keeps test stable and
+                    # disjoint from the canonical published validation split.
+                    selected_by_split = deterministic_disjoint_subsets(
+                        scenario_ids,
+                        split=source_split,
+                        seed=args.seed,
+                        fractions={
+                            split: SPLIT_SPECS[split].fraction
+                            for split in ("val", "test")
+                        },
+                    )
+
+                selected_ids = [
+                    scenario_id
+                    for split in output_splits
+                    for scenario_id in selected_by_split[split]
+                ]
                 print(
-                    f"  extracting {len(five_ids):,}/{len(scenario_ids):,} scenarios",
+                    f"  extracting {len(selected_ids):,}/{len(scenario_ids):,} "
+                    "scenarios",
                     flush=True,
                 )
                 extracted_split_root = extract_selected(
                     archive_path,
                     extraction_root,
-                    split=split,
-                    scenario_ids=five_ids,
+                    split=source_split,
+                    scenario_ids=selected_ids,
                 )
-                materialize_split(
-                    publish_root,
-                    extracted_split_root,
-                    split=split,
-                    scenario_ids=five_ids,
-                )
-                validate_published_subset(
-                    publish_root,
-                    split=split,
-                    scenario_ids=five_ids,
-                )
-                metadata["splits"][split] = {
-                    "source_count": len(scenario_ids),
-                    "05_percent_count": len(five_ids),
-                    "source_url": url,
-                }
+
+                for split in output_splits:
+                    spec = SPLIT_SPECS[split]
+                    split_ids = selected_by_split[split]
+                    materialize_split(
+                        publish_root,
+                        extracted_split_root,
+                        split=split,
+                        scenario_ids=split_ids,
+                    )
+                    validate_published_subset(
+                        publish_root,
+                        split=split,
+                        scenario_ids=split_ids,
+                    )
+                    split_metadata[split] = {
+                        "source_split": source_split,
+                        "source_count": len(scenario_ids),
+                        "fraction": spec.fraction,
+                        "selected_count": len(split_ids),
+                        "source_url": url,
+                    }
             finally:
                 # Never retain the full archive or per-split extraction scratch.
                 archive_path.unlink(missing_ok=True)

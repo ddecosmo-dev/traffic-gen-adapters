@@ -39,6 +39,34 @@ from utils import split_utils
 class SplitUtilsTests(unittest.TestCase):
     """Validate deterministic and storage-safe split utility behavior."""
 
+    def test_published_paths_and_official_sources(self) -> None:
+        """Verify each split resolves to its intended source and location."""
+
+        dataset_root = Path("/dataset")
+
+        self.assertEqual(split_utils.SPLIT_SPECS["train"].source_split, "train")
+        self.assertEqual(split_utils.SPLIT_SPECS["val"].source_split, "val")
+        self.assertEqual(split_utils.SPLIT_SPECS["test"].source_split, "val")
+        self.assertEqual(
+            split_utils.published_data_path(dataset_root, "train"),
+            dataset_root / "05_percent" / "train" / "raw",
+        )
+        self.assertEqual(
+            split_utils.published_data_path(dataset_root, "val"),
+            dataset_root / "05_percent" / "val" / "raw",
+        )
+        self.assertEqual(
+            split_utils.published_data_path(dataset_root, "test"),
+            dataset_root / "10_percent" / "test" / "raw",
+        )
+        self.assertEqual(
+            split_utils.published_manifest_path(dataset_root, "test"),
+            dataset_root / "manifests" / "10_percent" / "test.txt",
+        )
+
+        with self.assertRaises(ValueError):
+            split_utils.published_data_path(dataset_root, "official_test")
+
     def test_subset_is_deterministic_and_ceil_rounded(self) -> None:
         """Verify stable selection and a ceil-rounded 5% size."""
 
@@ -71,6 +99,22 @@ class SplitUtilsTests(unittest.TestCase):
             seed=2,
         )
         self.assertNotEqual(first, second)
+
+    def test_disjoint_subsets_use_requested_source_fractions(self) -> None:
+        """Verify 5% validation and 10% test selections never overlap."""
+
+        scenario_ids = [f"scenario-{index:03d}" for index in range(101)]
+
+        subsets = split_utils.deterministic_disjoint_subsets(
+            scenario_ids,
+            split="val",
+            seed=2024,
+            fractions={"val": 0.05, "test": 0.10},
+        )
+
+        self.assertEqual(len(subsets["val"]), 6)
+        self.assertEqual(len(subsets["test"]), 11)
+        self.assertTrue(set(subsets["val"]).isdisjoint(subsets["test"]))
 
     def test_tar_member_parser_rejects_traversal(self) -> None:
         """Verify split filtering and rejection of parent-path traversal."""

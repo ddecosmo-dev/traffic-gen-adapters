@@ -2,9 +2,15 @@
 
 ## Build the Argoverse 2 subsets
 
-The subset builder downloads the official Argoverse 2 Motion Forecasting
-archives one at a time, deterministically selects 5% of each official train,
-validation, and test split, and extracts only the selected scenarios.
+The subset builder downloads the official Argoverse 2 Motion Forecasting train
+and validation archives one at a time. It deterministically selects 5% of
+official training data for train, 5% of official validation data for validation,
+and a separate 10% of official validation data for test. Validation and test
+never contain the same scenario.
+
+The experiment test set is assembled from the base Argoverse 2 **validation**
+split. It does not use the official Argoverse 2 test archive, because that
+archive does not provide the labels required for local evaluation.
 
 ```bash
 python dataset-split/dataset-split.py
@@ -14,10 +20,38 @@ The default destination is:
 
 ```text
 data/av2-motion-forecasting/
-├── 05_percent/{train,val,test}/raw/<scenario_id>/...
-├── manifests/05_percent/{train,val,test}.txt
+├── 05_percent/{train,val}/raw/<scenario_id>/...
+├── 10_percent/test/raw/<scenario_id>/...
+├── manifests/05_percent/{train,val}.txt
+├── manifests/10_percent/test.txt
 └── metadata.json
 ```
+
+Use the shared path utilities when loading a published split. They encode both
+the percentage directory and the official AV2 source, preventing test from being
+mistakenly loaded from `05_percent` or from the official AV2 test split:
+
+```python
+from pathlib import Path
+
+from utils.split_utils import SPLIT_SPECS
+from utils.split_utils import published_data_path
+from utils.split_utils import published_manifest_path
+
+
+dataset_root = Path("data/av2-motion-forecasting")
+split = "test"
+
+scenario_root = published_data_path(dataset_root, split)
+manifest = published_manifest_path(dataset_root, split)
+official_source = SPLIT_SPECS[split].source_split  # "val" for experiment test
+```
+
+| Published split | Official AV2 source | Fraction | Scenario directory | Manifest |
+| --- | --- | ---: | --- | --- |
+| `train` | `train` | 5% | `05_percent/train/raw` | `manifests/05_percent/train.txt` |
+| `val` | `val` | 5% | `05_percent/val/raw` | `manifests/05_percent/val.txt` |
+| `test` | `val` | 10% | `10_percent/test/raw` | `manifests/10_percent/test.txt` |
 
 The official full archives are held only in a uniquely named staging directory.
 Each archive is deleted as soon as its selected scenarios are extracted, and all
