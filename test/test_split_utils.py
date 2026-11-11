@@ -1,6 +1,6 @@
 """
 test_split_utils.py
-Verify deterministic split selection and filesystem materialization behavior.
+Verify deterministic split selection and manifest behavior.
 
 Exercises the shared utility contract without downloading the Argoverse 2
 dataset.
@@ -39,28 +39,38 @@ from utils import split_utils
 class SplitUtilsTests(unittest.TestCase):
     """Validate deterministic and storage-safe split utility behavior."""
 
-    def test_nested_subsets_are_deterministic_and_ceil_rounded(self) -> None:
-        """Verify stable ordering, nested membership, and ceil-rounded sizes."""
+    def test_subset_is_deterministic_and_ceil_rounded(self) -> None:
+        """Verify stable selection and a ceil-rounded 5% size."""
 
         scenario_ids = [f"scenario-{index:03d}" for index in range(101)]
 
-        first = split_utils.nested_subsets(scenario_ids, split="train", seed=2024)
-        second = split_utils.nested_subsets(
+        first = split_utils.deterministic_subset(
+            scenario_ids,
+            split="train",
+            seed=2024,
+        )
+        second = split_utils.deterministic_subset(
             reversed(scenario_ids), split="train", seed=2024
         )
 
         self.assertEqual(first, second)
-        self.assertEqual(len(first["05_percent"]), 6)
-        self.assertEqual(len(first["10_percent"]), 11)
-        self.assertTrue(set(first["05_percent"]).issubset(first["10_percent"]))
+        self.assertEqual(len(first), 6)
 
     def test_seed_changes_selection(self) -> None:
         """Verify that changing the experiment seed changes the selection."""
 
         scenario_ids = [f"scenario-{index:03d}" for index in range(100)]
-        first = split_utils.nested_subsets(scenario_ids, split="train", seed=1)
-        second = split_utils.nested_subsets(scenario_ids, split="train", seed=2)
-        self.assertNotEqual(first["10_percent"], second["10_percent"])
+        first = split_utils.deterministic_subset(
+            scenario_ids,
+            split="train",
+            seed=1,
+        )
+        second = split_utils.deterministic_subset(
+            scenario_ids,
+            split="train",
+            seed=2,
+        )
+        self.assertNotEqual(first, second)
 
     def test_tar_member_parser_rejects_traversal(self) -> None:
         """Verify split filtering and rejection of parent-path traversal."""
@@ -79,22 +89,11 @@ class SplitUtilsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             split_utils.scenario_id_from_tar_member("train/../etc/passwd", "train")
 
-    def test_hardlink_materialization_and_manifest_round_trip(self) -> None:
-        """Verify tree materialization and manifest serialization."""
+    def test_manifest_round_trip(self) -> None:
+        """Verify manifest serialization and loading."""
 
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
-            source = root / "source"
-            destination = root / "destination"
-            source.mkdir()
-            (source / "scenario.json").write_text("{}", encoding="utf-8")
-
-            method = split_utils.link_or_copy_tree(source, destination)
-            self.assertIn(method, {"hardlink", "copy"})
-            self.assertEqual(
-                (destination / "scenario.json").read_text(encoding="utf-8"), "{}"
-            )
-
             manifest = root / "train.txt"
             split_utils.write_manifest(manifest, ["a", "b"])
             self.assertEqual(split_utils.load_manifest(manifest), ("a", "b"))

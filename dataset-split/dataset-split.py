@@ -1,9 +1,9 @@
 """
 dataset-split.py
-Build deterministic 5% and 10% Argoverse 2 Motion Forecasting subsets.
+Build a deterministic 5% Argoverse 2 Motion Forecasting dataset.
 
 Downloads official split archives into temporary storage, extracts only the
-selected scenarios, and publishes nested datasets for adapter experiments.
+selected scenarios, and publishes a compact dataset for adapter experiments.
 
 @author: Devin
 """
@@ -39,8 +39,7 @@ if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from utils.split_utils import (
-    link_or_copy_tree,
-    nested_subsets,
+    deterministic_subset,
     scenario_id_from_tar_member,
     validate_scenario_directory,
     write_manifest,
@@ -61,13 +60,12 @@ EXPECTED_SCENARIO_COUNTS = {
     "test": 24_984,
 }
 
-CLI_DESCRIPTION = """Build deterministic 5% and 10% Argoverse 2 Motion Forecasting subsets.
+CLI_DESCRIPTION = """Build a deterministic 5% Argoverse 2 Motion Forecasting dataset.
 
 The official split archives are downloaded one at a time into a script-owned
 staging directory. The tar is scanned without unpacking the full dataset; only
-the selected 10% is extracted. The nested 5% subset is then hard-linked from the
-10% subset when the filesystem supports it. Full archives and all staging data
-are removed in ``finally`` blocks, including after failures.
+the selected 5% is extracted. Full archives and all staging data are removed in
+``finally`` blocks, including after failures.
 """
 
 
@@ -161,11 +159,11 @@ def download_with_resume(url: str, destination: Path, retries: int) -> None:
 
     if expected_size is not None:
         existing_size = destination.stat().st_size if destination.exists() else 0
-        # Reserve space for the remaining archive, selected data, and filesystem
-        # overhead. Previously retained subsets are included in reported usage.
+        # Reserve space for the remaining archive, the selected 5%, and
+        # filesystem overhead. Retained splits are included in reported usage.
         required_free = (
             max(0, expected_size - existing_size)
-            + math.ceil(expected_size * 0.10)
+            + math.ceil(expected_size * 0.05)
             + 1024**3
         )
         available_free = shutil.disk_usage(destination.parent).free
@@ -312,7 +310,7 @@ def extract_selected(
         archive_path: Local path to the official split archive.
         extraction_root: Temporary directory that receives extracted members.
         split: Official split name expected at the archive root.
-        scenario_ids: Scenario IDs selected for the 10% dataset.
+        scenario_ids: Scenario IDs selected for the 5% dataset.
 
     Returns:
         Directory containing the extracted scenarios for ``split``.
@@ -364,86 +362,61 @@ def materialize_split(
     extracted_split_root: Path,
     *,
     split: str,
-    five_ids: list[str],
-    ten_ids: list[str],
-) -> str:
-    """Publish the nested 10% and 5% datasets for one official split.
+    scenario_ids: list[str],
+) -> None:
+    """Publish the 5% dataset for one official split.
 
-    The selected 10% scenarios are moved into the publish tree. The nested 5%
-    scenarios are hard-linked when possible and copied otherwise.
+    Selected scenarios are moved from extraction scratch into the completed
+    publish tree.
 
     Args:
-        publish_root: Temporary root for the completed dataset layout.
+        publish_root: Temporary root for the completed 5% dataset layout.
         extracted_split_root: Directory containing selected source scenarios.
         split: Official split being materialized.
-        five_ids: Scenario IDs selected for the 5% dataset.
-        ten_ids: Scenario IDs selected for the 10% dataset.
-
-    Returns:
-        Materialization method used for the 5% dataset.
+        scenario_ids: Scenario IDs selected for the 5% dataset.
 
     Raises:
-        OSError: A scenario cannot be moved, linked, or copied.
-        ValueError: An unsupported source entry is encountered.
+        OSError: A scenario cannot be moved into the publish tree.
     """
 
-    ten_raw_root = publish_root / "10_percent" / split / "raw"
     five_raw_root = publish_root / "05_percent" / split / "raw"
-    ten_raw_root.mkdir(parents=True, exist_ok=True)
     five_raw_root.mkdir(parents=True, exist_ok=True)
 
-    for scenario_id in ten_ids:
+    for scenario_id in scenario_ids:
         source = extracted_split_root / scenario_id
-        destination = ten_raw_root / scenario_id
+        destination = five_raw_root / scenario_id
         shutil.move(str(source), str(destination))
 
-    methods: set[str] = set()
-    for scenario_id in five_ids:
-        method = link_or_copy_tree(
-            ten_raw_root / scenario_id,
-            five_raw_root / scenario_id,
-        )
-        methods.add(method)
-
-    write_manifest(publish_root / "manifests" / "10_percent" / f"{split}.txt", ten_ids)
-    write_manifest(publish_root / "manifests" / "05_percent" / f"{split}.txt", five_ids)
-    return "+".join(sorted(methods)) or "none"
+    write_manifest(
+        publish_root / "manifests" / "05_percent" / f"{split}.txt",
+        scenario_ids,
+    )
 
 
 def validate_published_subset(
     publish_root: Path,
     *,
     split: str,
-    five_ids: list[str],
-    ten_ids: list[str],
+    scenario_ids: list[str],
 ) -> None:
-    """Validate nesting and scenario counts for one published split.
+    """Validate scenario membership for one published split.
 
     Args:
-        publish_root: Temporary root containing both subset datasets.
+        publish_root: Temporary root containing the 5% dataset.
         split: Official split being validated.
-        five_ids: Expected scenario IDs for the 5% dataset.
-        ten_ids: Expected scenario IDs for the 10% dataset.
+        scenario_ids: Expected scenario IDs for the 5% dataset.
 
     Raises:
-        AssertionError: The 5% selection is not contained in the 10% selection.
         RuntimeError: A published directory does not match its manifest.
     """
 
-    if not set(five_ids).issubset(ten_ids):
-        raise AssertionError(f"{split}: 5% is not nested inside 10%")
-
-    for subset_name, expected_ids in (
-        ("05_percent", five_ids),
-        ("10_percent", ten_ids),
-    ):
-        raw_root = publish_root / subset_name / split / "raw"
-        actual_ids = sorted(path.name for path in raw_root.iterdir() if path.is_dir())
-        if sorted(expected_ids) != actual_ids:
-            raise RuntimeError(
-                f"{subset_name}/{split}: expected {len(expected_ids)} scenarios, "
-                f"found {len(actual_ids)}"
-            )
+    raw_root = publish_root / "05_percent" / split / "raw"
+    actual_ids = sorted(path.name for path in raw_root.iterdir() if path.is_dir())
+    if sorted(scenario_ids) != actual_ids:
+        raise RuntimeError(
+            f"05_percent/{split}: expected {len(scenario_ids)} scenarios, "
+            f"found {len(actual_ids)}"
+        )
 
 
 # ==============================================================================
@@ -454,8 +427,8 @@ def validate_published_subset(
 def build_subsets(args: argparse.Namespace) -> Path:
     """Build and atomically publish all requested dataset subsets.
 
-    Downloads one official split at a time, extracts only the selected 10%,
-    validates both subset layouts, and removes the full archive immediately.
+    Downloads one official split at a time, extracts only the selected 5%,
+    validates the published layout, and removes the full archive immediately.
     The script-owned staging directory is removed on success and failure.
 
     Args:
@@ -488,7 +461,7 @@ def build_subsets(args: argparse.Namespace) -> Path:
     metadata: dict[str, object] = {
         "dataset": "Argoverse 2 Motion Forecasting",
         "seed": args.seed,
-        "selection": "SHA-256 rank with ceil-rounded 5% and 10% prefixes",
+        "selection": "SHA-256 rank with a ceil-rounded 5% prefix",
         "splits": {},
     }
 
@@ -515,41 +488,35 @@ def build_subsets(args: argparse.Namespace) -> Path:
                         "--allow-count-mismatch only after verifying the source."
                     )
 
-                subsets = nested_subsets(
+                five_ids = deterministic_subset(
                     scenario_ids,
                     split=split,
                     seed=args.seed,
                 )
-                five_ids = subsets["05_percent"]
-                ten_ids = subsets["10_percent"]
                 print(
-                    f"  extracting {len(ten_ids):,}/{len(scenario_ids):,} scenarios",
+                    f"  extracting {len(five_ids):,}/{len(scenario_ids):,} scenarios",
                     flush=True,
                 )
                 extracted_split_root = extract_selected(
                     archive_path,
                     extraction_root,
                     split=split,
-                    scenario_ids=ten_ids,
+                    scenario_ids=five_ids,
                 )
-                link_method = materialize_split(
+                materialize_split(
                     publish_root,
                     extracted_split_root,
                     split=split,
-                    five_ids=five_ids,
-                    ten_ids=ten_ids,
+                    scenario_ids=five_ids,
                 )
                 validate_published_subset(
                     publish_root,
                     split=split,
-                    five_ids=five_ids,
-                    ten_ids=ten_ids,
+                    scenario_ids=five_ids,
                 )
                 metadata["splits"][split] = {
                     "source_count": len(scenario_ids),
                     "05_percent_count": len(five_ids),
-                    "10_percent_count": len(ten_ids),
-                    "05_percent_materialization": link_method,
                     "source_url": url,
                 }
             finally:

@@ -1,9 +1,9 @@
 """
 split_utils.py
-Provide deterministic selection and subset materialization utilities.
+Provide deterministic selection and manifest utilities.
 
-Supports reproducible Argoverse 2 split generation, archive-path validation,
-manifest serialization, and storage-efficient subset publication.
+Supports reproducible Argoverse 2 5% split generation, archive-path validation,
+and manifest serialization.
 
 @author: Devin
 """
@@ -17,8 +17,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
-import shutil
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -30,7 +28,7 @@ from pathlib import PurePosixPath
 # Subset Configuration
 # ==============================================================================
 
-SUBSET_FRACTIONS = {"05_percent": 0.05, "10_percent": 0.10}
+SUBSET_FRACTION = 0.05
 
 
 # ==============================================================================
@@ -66,36 +64,37 @@ def deterministic_rank(
     )
 
 
-def nested_subsets(
-    scenario_ids: Iterable[str], *, split: str, seed: int
-) -> dict[str, list[str]]:
-    """Create ceil-rounded nested 5% and 10% subsets.
+def deterministic_subset(
+    scenario_ids: Iterable[str],
+    *,
+    split: str,
+    seed: int,
+    fraction: float = SUBSET_FRACTION,
+) -> list[str]:
+    """Create a deterministic ceil-rounded subset.
 
     Args:
         scenario_ids: Scenario identifiers available in the official split.
         split: Official split name used for deterministic ranking.
         seed: Experiment seed used for deterministic ranking.
+        fraction: Fraction of ranked scenarios to select.
 
     Returns:
-        Mapping from subset name to its deterministically selected scenario IDs.
+        Deterministically selected scenario IDs.
 
     Raises:
         ValueError: No scenario IDs are provided.
-        AssertionError: The generated 5% subset is not contained in the 10%
-        subset.
+        ValueError: The requested fraction is outside the interval ``(0, 1]``.
     """
+
+    if not 0 < fraction <= 1:
+        raise ValueError(f"Subset fraction must be in (0, 1], received {fraction}")
 
     ranked = deterministic_rank(scenario_ids, split=split, seed=seed)
     if not ranked:
         raise ValueError(f"No scenarios found for split {split!r}")
 
-    subsets = {
-        name: ranked[: math.ceil(len(ranked) * fraction)]
-        for name, fraction in SUBSET_FRACTIONS.items()
-    }
-    if not set(subsets["05_percent"]).issubset(subsets["10_percent"]):
-        raise AssertionError("The 5% subset must be contained in the 10% subset")
-    return subsets
+    return ranked[: math.ceil(len(ranked) * fraction)]
 
 
 # ==============================================================================
@@ -146,49 +145,6 @@ def validate_scenario_directory(path: Path, scenario_id: str) -> None:
         raise FileNotFoundError(
             f"Expected one map archive in {path}, found {len(map_paths)}"
         )
-
-
-# ==============================================================================
-# Filesystem Materialization
-# ==============================================================================
-
-
-def link_or_copy_tree(source: Path, destination: Path) -> str:
-    """Materialize a directory tree with hard links or regular copies.
-
-    Hard links avoid duplicate storage for the nested 5% dataset. Individual
-    files fall back to copies when the filesystem does not support linking.
-
-    Args:
-        source: Source directory tree.
-        destination: Destination directory tree to create.
-
-    Returns:
-        ``"hardlink"`` when all files were linked or ``"copy"`` when at least
-        one file required the fallback.
-
-    Raises:
-        OSError: A destination entry cannot be linked or copied.
-        ValueError: A source entry is neither a regular file nor a directory.
-    """
-
-    method = "hardlink"
-    for source_path in source.rglob("*"):
-        relative_path = source_path.relative_to(source)
-        destination_path = destination / relative_path
-        if source_path.is_dir():
-            destination_path.mkdir(parents=True, exist_ok=True)
-            continue
-        if not source_path.is_file():
-            raise ValueError(f"Unsupported source entry: {source_path}")
-
-        destination_path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            os.link(source_path, destination_path)
-        except OSError:
-            method = "copy"
-            shutil.copy2(source_path, destination_path)
-    return method
 
 
 # ==============================================================================

@@ -3,10 +3,8 @@
 ## Build the Argoverse 2 subsets
 
 The subset builder downloads the official Argoverse 2 Motion Forecasting
-archives one at a time, deterministically selects nested 5% and 10% subsets for
-the official train, validation, and test splits, and extracts only the selected
-10%. The 5% directories use hard links to the corresponding 10% files when the
-filesystem supports them.
+archives one at a time, deterministically selects 5% of each official train,
+validation, and test split, and extracts only the selected scenarios.
 
 ```bash
 python dataset-split/dataset-split.py
@@ -17,8 +15,7 @@ The default destination is:
 ```text
 data/av2-motion-forecasting/
 ├── 05_percent/{train,val,test}/raw/<scenario_id>/...
-├── 10_percent/{train,val,test}/raw/<scenario_id>/...
-├── manifests/{05_percent,10_percent}/{train,val,test}.txt
+├── manifests/05_percent/{train,val,test}.txt
 └── metadata.json
 ```
 
