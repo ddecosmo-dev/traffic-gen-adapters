@@ -1,0 +1,58 @@
+diff --git a/module_hl_generation/TD_map_encoder.py b/module_hl_generation/TD_map_encoder.py
+index 8443b04..27f7c11 100644
+--- a/module_hl_generation/TD_map_encoder.py
++++ b/module_hl_generation/TD_map_encoder.py
+@@ -112,20 +112,10 @@ class TDMapEncoder(nn.Module):
+         orient_pl = data['map_polygon']['orientation'].contiguous()
+         orient_vector_pl = torch.stack([orient_pl.cos(), orient_pl.sin()], dim=-1)
+ 
+-        pt_side_mask = data['map_point']['side'] == 2
+-        edge_index_pt2pl = data['map_point', 'to', 'map_polygon']['edge_index']
+-        pt_mask = torch.zeros_like(pt_side_mask, dtype=torch.bool)
+-        pt2pl_edge_mask = torch.isin(edge_index_pt2pl[0], torch.where(pt_side_mask)[0])
+-        edge_index_pt2pl = edge_index_pt2pl[:, pt2pl_edge_mask]
+-
+-        for pl_i in range(edge_index_pt2pl[1].max()):
+-            pl_mask = edge_index_pt2pl[1] == pl_i
+-            pl2pt_mask = edge_index_pt2pl[0][pl_mask]
+-            dist_mask = torch.where(pl2pt_mask)[0][::2]
+-            pt_mask[pl2pt_mask[dist_mask]] = True
+-        
+-        data['map_point']['pt_mask'] = pt_mask
+-        
++        # [speed patch] Removed a Python loop over every map polygon that built
++        # data['map_point']['pt_mask']. Nothing in the repository reads pt_mask, so the
++        # outputs are unchanged; the loop only cost time (one iteration per polygon in the batch).
++
+         if self.m_mean.device != pos_pt.device:
+             self.m_mean = self.m_mean.to(pos_pt.device)
+             self.m_std = self.m_std.to(pos_pt.device)
+diff --git a/module_trajectory_infill/qcnet_map_encoder.py b/module_trajectory_infill/qcnet_map_encoder.py
+index 0f22989..4dbf588 100644
+--- a/module_trajectory_infill/qcnet_map_encoder.py
++++ b/module_trajectory_infill/qcnet_map_encoder.py
+@@ -99,20 +99,10 @@ class QCNetMapEncoder(nn.Module):
+         orient_pl = data['map_polygon']['orientation'].contiguous()
+         orient_vector_pl = torch.stack([orient_pl.cos(), orient_pl.sin()], dim=-1)
+ 
+-        pt_side_mask = data['map_point']['side'] == 2
+-        edge_index_pt2pl = data['map_point', 'to', 'map_polygon']['edge_index']
+-        pt_mask = torch.zeros_like(pt_side_mask, dtype=torch.bool)
+-        pt2pl_edge_mask = torch.isin(edge_index_pt2pl[0], torch.where(pt_side_mask)[0])
+-        edge_index_pt2pl = edge_index_pt2pl[:, pt2pl_edge_mask]
+-
+-        for pl_i in range(edge_index_pt2pl[1].max()):
+-            pl_mask = edge_index_pt2pl[1] == pl_i
+-            pl2pt_mask = edge_index_pt2pl[0][pl_mask]
+-            dist_mask = torch.where(pl2pt_mask)[0][::2]
+-            pt_mask[pl2pt_mask[dist_mask]] = True
+-        
+-        data['map_point']['pt_mask'] =pt_mask
+-        
++        # [speed patch] Removed a Python loop over every map polygon that built
++        # data['map_point']['pt_mask']. Nothing in the repository reads pt_mask, so the
++        # outputs are unchanged; the loop only cost time (one iteration per polygon in the batch).
++
+         if self.dataset == 'argoverse_v2':
+             if self.input_dim == 2:
+                 x_pt = data['map_point']['magnitude'].unsqueeze(-1)
