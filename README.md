@@ -73,4 +73,12 @@ with:
 python test/test_split_utils.py
 ```
 
+## Baseline training
 
+`trafficdiffuser_colab/` holds the Colab notebook, helper scripts and patches used to train the TrafficDiffuser baseline:
+the high-level (endpoint) model on the full training split and the deterministic infiller on the 5% train split above,
+both validated and scored on the val and test splits above. See `trafficdiffuser_colab/README.md` for what it does, how to
+run it, and the results of the Nov 12 to 13 run.
+
+`trafficdiffuser_colab/subset_ids/group_*.txt` are copies of `manifests/` (train, val, test) so that the folder runs on its
+own when uploaded to Google Drive. If the manifests change, copy them over those files.

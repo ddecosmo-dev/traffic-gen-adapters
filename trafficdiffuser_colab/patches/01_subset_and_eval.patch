@@ -1,0 +1,561 @@
+diff --git a/datasets/argoverse_v2_dataset.py b/datasets/argoverse_v2_dataset.py
+index 5ff74dd..2c2e850 100644
+--- a/datasets/argoverse_v2_dataset.py
++++ b/datasets/argoverse_v2_dataset.py
+@@ -11,7 +11,9 @@
+ # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ # See the License for the specific language governing permissions and
+ # limitations under the License.
++import copy
+ import math
++import multiprocessing
+ import os
+ import pickle
+ import shutil
+@@ -43,6 +45,11 @@ except ImportError:
+     read_json_file = object
+ 
+ 
++def _single_threaded_worker() -> None:
++    """[subset patch] Preprocessing workers run in parallel already; one thread each avoids oversubscription."""
++    torch.set_num_threads(1)
++
++
+ class ArgoverseV2Dataset(Dataset):
+     """Dataset class for Argoverse 2 Motion Forecasting Dataset.
+ 
+@@ -88,20 +95,21 @@ class ArgoverseV2Dataset(Dataset):
+             raise ValueError(f'{split} is not a valid split')
+         self.split = split
+ 
++        # [subset patch] File lists are sorted so the sample order does not depend on the file system.
+         if raw_dir is None:
+             raw_dir = os.path.join(root, split, 'raw')
+             self._raw_dir = raw_dir
+             if os.path.isdir(self._raw_dir):
+-                self._raw_file_names = [name for name in os.listdir(self._raw_dir) if
+-                                        os.path.isdir(os.path.join(self._raw_dir, name))]
++                self._raw_file_names = sorted(name for name in os.listdir(self._raw_dir) if
++                                              os.path.isdir(os.path.join(self._raw_dir, name)))
+             else:
+                 self._raw_file_names = []
+         else:
+             raw_dir = os.path.expanduser(os.path.normpath(raw_dir))
+             self._raw_dir = raw_dir
+             if os.path.isdir(self._raw_dir):
+-                self._raw_file_names = [name for name in os.listdir(self._raw_dir) if
+-                                        os.path.isdir(os.path.join(self._raw_dir, name))]
++                self._raw_file_names = sorted(name for name in os.listdir(self._raw_dir) if
++                                              os.path.isdir(os.path.join(self._raw_dir, name)))
+             else:
+                 self._raw_file_names = []
+ 
+@@ -109,18 +117,18 @@ class ArgoverseV2Dataset(Dataset):
+             processed_dir = os.path.join(root, split, 'processed')
+             self._processed_dir = processed_dir
+             if os.path.isdir(self._processed_dir):
+-                self._processed_file_names = [name for name in os.listdir(self._processed_dir) if
+-                                              os.path.isfile(os.path.join(self._processed_dir, name)) and
+-                                              name.endswith(('pkl', 'pickle'))]
++                self._processed_file_names = sorted(name for name in os.listdir(self._processed_dir) if
++                                                    os.path.isfile(os.path.join(self._processed_dir, name)) and
++                                                    name.endswith(('pkl', 'pickle')))
+             else:
+                 self._processed_file_names = []
+         else:
+             processed_dir = os.path.expanduser(os.path.normpath(processed_dir))
+             self._processed_dir = processed_dir
+             if os.path.isdir(self._processed_dir):
+-                self._processed_file_names = [name for name in os.listdir(self._processed_dir) if
+-                                              os.path.isfile(os.path.join(self._processed_dir, name)) and
+-                                              name.endswith(('pkl', 'pickle'))]
++                self._processed_file_names = sorted(name for name in os.listdir(self._processed_dir) if
++                                                    os.path.isfile(os.path.join(self._processed_dir, name)) and
++                                                    name.endswith(('pkl', 'pickle')))
+             else:
+                 self._processed_file_names = []
+ 
+@@ -132,12 +140,11 @@ class ArgoverseV2Dataset(Dataset):
+         self.vector_repr = vector_repr
+         self._url = f'https://s3.amazonaws.com/argoverse/datasets/av2/tars/motion-forecasting/{split}.tar'
+         #########
+-        self._num_samples = {
+-             'train': 199908,
+-             'val': 24988,
+-             'test': 24984,
+-        }[split]
+-        
++        # [subset patch] The original hard-coded the full split sizes (train 199908, val 24988,
++        # test 24984), so a subset failed in get(). Count the scenarios actually on disk instead:
++        # the raw scenario folders if present, otherwise the processed .pkl files.
++        self._num_samples = len(self._raw_file_names) or len(self._processed_file_names)
++
+         #import random
+         #random.seed(42)
+ 
+@@ -191,22 +198,46 @@ class ArgoverseV2Dataset(Dataset):
+             shutil.move(os.path.join(self.raw_dir, self.split, raw_file_name), self.raw_dir)
+         os.rmdir(os.path.join(self.raw_dir, self.split))
+ 
+-    def process(self) -> None:
+-        for raw_file_name in tqdm(self.raw_file_names):
+-            df = pd.read_parquet(os.path.join(self.raw_dir, raw_file_name, f'scenario_{raw_file_name}.parquet'))
+-            map_dir = Path(self.raw_dir) / raw_file_name
+-            map_path = map_dir / sorted(map_dir.glob('log_map_archive_*.json'))[0]
+-            map_data = read_json_file(map_path)
+-            centerlines = {lane_segment['id']: Polyline.from_json_data(lane_segment['centerline'])
+-                           for lane_segment in map_data['lane_segments'].values()}
+-            map_api = ArgoverseStaticMap.from_json(map_path)
+-            data = dict()
+-            data['scenario_id'] = self.get_scenario_id(df)
+-            data['city'] = self.get_city(df)
+-            data['agent'] = self.get_agent_features(df)
+-            data.update(self.get_map_features(map_api, centerlines))
+-            with open(os.path.join(self.processed_dir, f'{raw_file_name}.pkl'), 'wb') as handle:
+-                pickle.dump(data, handle, protocol=pickle.HIGHEST_PROTOCOL)
++    def process(self, raw_file_names: Optional[List[str]] = None) -> None:
++        # [subset patch] Same per-scenario processing as the original loop, optionally spread over
++        # TD_PREPROCESS_WORKERS processes (default 1 = the original sequential behaviour).
++        if raw_file_names is None:
++            raw_file_names = self.raw_file_names
++        num_workers = int(os.environ.get('TD_PREPROCESS_WORKERS', '1'))
++        if num_workers > 1:
++            # 'spawn', not Linux's default 'fork': a child forked from a process that has already
++            # used PyTorch's OpenMP thread pool can deadlock.
++            context = multiprocessing.get_context('spawn')
++            # Each task is sent to a worker together with the object its method belongs to. Send a copy
++            # without the two file-name lists (16 MB at 199,908 scenarios); workers only need the folders.
++            light = copy.copy(self)
++            light._raw_file_names, light._processed_file_names = [], []
++            with context.Pool(num_workers, initializer=_single_threaded_worker) as pool:
++                for _ in tqdm(pool.imap_unordered(light._process_scenario, raw_file_names, chunksize=16),
++                              total=len(raw_file_names), mininterval=30):
++                    pass
++        else:
++            for raw_file_name in tqdm(raw_file_names):
++                self._process_scenario(raw_file_name)
++
++    def _process_scenario(self, raw_file_name: str) -> None:
++        df = pd.read_parquet(os.path.join(self.raw_dir, raw_file_name, f'scenario_{raw_file_name}.parquet'))
++        map_dir = Path(self.raw_dir) / raw_file_name
++        map_path = map_dir / sorted(map_dir.glob('log_map_archive_*.json'))[0]
++        map_data = read_json_file(map_path)
++        centerlines = {lane_segment['id']: Polyline.from_json_data(lane_segment['centerline'])
++                       for lane_segment in map_data['lane_segments'].values()}
++        map_api = ArgoverseStaticMap.from_json(map_path)
++        data = dict()
++        data['scenario_id'] = self.get_scenario_id(df)
++        data['city'] = self.get_city(df)
++        data['agent'] = self.get_agent_features(df)
++        data.update(self.get_map_features(map_api, centerlines))
++        # Write to a temporary name first so an interrupted run never leaves a truncated .pkl.
++        processed_path = os.path.join(self.processed_dir, f'{raw_file_name}.pkl')
++        with open(processed_path + '.tmp', 'wb') as handle:
++            pickle.dump(data, handle, protocol=pickle.HIGHEST_PROTOCOL)
++        os.replace(processed_path + '.tmp', processed_path)
+ 
+     @staticmethod
+     def get_scenario_id(df: pd.DataFrame) -> str:
+@@ -517,7 +548,9 @@ class ArgoverseV2Dataset(Dataset):
+         return self._num_samples
+ 
+     def get(self, idx: int) -> HeteroData:
+-        with open(self.processed_paths[idx], 'rb') as handle:
++        # [subset patch] The original indexed self.processed_paths, a property that rebuilds the list of
++        # every file path on each call: negligible for a few thousand scenarios, slow for 199,908.
++        with open(os.path.join(self.processed_dir, self._processed_file_names[idx]), 'rb') as handle:
+             return HeteroData(pickle.load(handle))
+ 
+     def _download(self) -> None:
+@@ -530,17 +563,19 @@ class ArgoverseV2Dataset(Dataset):
+         # self.download()
+ 
+     def _process(self) -> None:
+-        # if complete processed files exist, skip processing
+-        if os.path.isdir(self.processed_dir) and len(self.processed_file_names) == len(self):
++        # [subset patch] When raw scenarios exist, the dataset is exactly those scenarios, and only
++        # the ones without a .pkl are processed (the original re-processed everything whenever the
++        # .pkl count differed from the hard-coded split size). Without raw data the .pkl files on
++        # disk are used as they are.
++        if not self.raw_file_names:
+             return
+-        print('Processing...', file=sys.stderr)
+-        if os.path.isdir(self.processed_dir):
+-            for name in os.listdir(self.processed_dir):
+-                if name.endswith(('pkl', 'pickle')):
+-                    # os.remove(os.path.join(self.processed_dir, name))
+-                    continue
+-        else:
+-            os.makedirs(self.processed_dir)
++        existing = set(self.processed_file_names)
++        missing = [name for name in self.raw_file_names if f'{name}.pkl' not in existing]
+         self._processed_file_names = [f'{raw_file_name}.pkl' for raw_file_name in self.raw_file_names]
+-        self.process()
++        if not missing:
++            return
++        print(f'Processing {len(missing)} of {len(self.raw_file_names)} {self.split} scenarios...',
++              file=sys.stderr)
++        os.makedirs(self.processed_dir, exist_ok=True)
++        self.process(missing)
+         print('Done!', file=sys.stderr)
+diff --git a/pipeline/hl_generation_pipeline.py b/pipeline/hl_generation_pipeline.py
+index 56d5433..76646a9 100644
+--- a/pipeline/hl_generation_pipeline.py
++++ b/pipeline/hl_generation_pipeline.py
+@@ -121,6 +121,9 @@ class HLTrafficGen(pl.LightningModule):
+         self.save_dir = 'hl'
+         if self.ckpt_path:
+             self.save_dir += '_' + self.ckpt_path.split('/')[-5]
++        # [eval patch] Keep guided and unguided plots apart (they used the same file names).
++        if self.guid_task != 'none':
++            self.save_dir += f'_guid_{self.guid_task}'
+ 
+     def check_param(self):
+         if self.sampling == 'ddpm':
+diff --git a/pipeline/infilling_pipeline.py b/pipeline/infilling_pipeline.py
+index d2073b2..1499ad3 100644
+--- a/pipeline/infilling_pipeline.py
++++ b/pipeline/infilling_pipeline.py
+@@ -104,6 +104,13 @@ class TrajInfill(pl.LightningModule):
+         self.plot = args.plot
+         self.root = args.root
+         self.data_split = getattr(args, 'network_mode', 'val')
++        # [eval patch] Hard-constraint mode used in validation (Table II rows), with the weight
++        # gamma(h) from Infiller._mode_coefficients: 0 = initial and goal, h(1-h); 1 = initial only, h;
++        # 2 = goal only, 1-h; 3 = none, 1. (Algorithm 1 in the paper prints the 1 and 2 weights swapped.)
++        # The original always validated with mode 0.
++        self.eval_mode = getattr(args, 'eval_infill_mode', 0)
++        # [eval patch] Extra baseline, not in the paper: the bridge alone (network output set to 0).
++        self.bridge_only = getattr(args, 'bridge_only_baseline', False)
+ 
+         if hasattr(args, 'infill_ckpt_path'):
+             self.ckpt_path = args.infill_ckpt_path
+@@ -113,6 +120,10 @@ class TrajInfill(pl.LightningModule):
+         self.save_dir = 'infill'
+         if self.ckpt_path:
+             self.save_dir += '_' + self.ckpt_path.split('/')[-5]
++        if self.bridge_only:
++            self.save_dir += '_bridge'
++        elif self.eval_mode:
++            self.save_dir += f'_mode{self.eval_mode}'
+ 
+     def forward(self, data: HeteroData):
+         scene_enc = self.qcnet_mapencoder(data)
+@@ -141,6 +152,13 @@ class TrajInfill(pl.LightningModule):
+                                dtype=torch.long)
+         return self.infiller(data, scene_enc, init_state, final_state, mode=modes)
+ 
++    def bridge_trajectory(self, init_state, final_state):
++        """[eval patch] Constant-speed straight line between the endpoints, in the local frame,
++        computed exactly like the bridge B in Infiller.forward."""
++        time = torch.linspace(0, 1, self.num_infill_steps, device=init_state.device).view(1, -1, 1)
++        bridge = time * (final_state[:, None, :self.input_dim] - init_state[:, None, :self.input_dim])
++        return torch.bmm(bridge, rotation_matrix(init_state[:, 2])).unsqueeze(1)
++
+     def trajectory_loss(self, prediction, target, valid_mask):
+         loss = self.mse_loss(prediction.squeeze(1), target).sum(dim=-1) * valid_mask
+         return (loss.sum(dim=0) / valid_mask.sum(dim=0).clamp(min=1)).mean()
+@@ -237,7 +255,10 @@ class TrajInfill(pl.LightningModule):
+ 
+         gt_eval = torch.cat([data['agent']['target'][..., :self.output_dim], data['agent']['target'][..., -1:]], dim=-1)[eval_mask]
+         gt_init, gt_final = self.ground_truth_endpoints(data, eval_mask)
+-        pred = self.infill_trajectory(data, gt_init, gt_final)
++        if getattr(self, 'bridge_only', False):
++            pred = self.bridge_trajectory(gt_init, gt_final)
++        else:
++            pred = self.infill_trajectory(data, gt_init, gt_final, mode=getattr(self, 'eval_mode', 0))
+ 
+         traj_propose = pred[..., :self.output_dim]
+ 
+diff --git a/train_TD.py b/train_TD.py
+index 4a13288..70d94a8 100644
+--- a/train_TD.py
++++ b/train_TD.py
+@@ -13,13 +13,17 @@
+ # limitations under the License.
+ 
+ from argparse import ArgumentParser
++import json
+ import os
++import time
+ from pathlib import Path
+ 
+ import pytorch_lightning as pl
+-from pytorch_lightning.callbacks import LearningRateMonitor, ModelCheckpoint
++import torch
++from pytorch_lightning.callbacks import Callback, LearningRateMonitor, ModelCheckpoint
+ from pytorch_lightning.loggers import WandbLogger
+ from pytorch_lightning.strategies import DDPStrategy
++from pytorch_lightning.trainer.states import TrainerFn
+ 
+ from datamodules import ArgoverseV2DataModule
+ from pipeline.hl_generation_pipeline import HLTrafficGen
+@@ -44,6 +48,83 @@ DATAMODULE_CLASSES = {
+ }
+ 
+ 
++class EpochTimer(Callback):
++    """[colab patch] Record wall-clock time per epoch for the report's timing section, and
++    call `after_epoch(epochs_completed)` after every epoch so the times survive a disconnect."""
++
++    def __init__(self, after_epoch=None):
++        self.epoch_seconds, self.val_seconds = [], []
++        self.after_epoch = after_epoch
++
++    def on_train_epoch_start(self, trainer, pl_module):
++        self._epoch_start = time.time()
++
++    def on_train_epoch_end(self, trainer, pl_module):
++        # Lightning 2.x calls this after the epoch's validation loop, so it includes validation.
++        self.epoch_seconds.append(round(time.time() - self._epoch_start, 1))
++        print(f'[epoch {trainer.current_epoch + 1} of {trainer.max_epochs} finished in '
++              f'{self.epoch_seconds[-1] / 60:.1f} min, step {trainer.global_step}]', flush=True)
++        if self.after_epoch is not None and trainer.is_global_zero:
++            # current_epoch is only incremented after this hook.
++            self.after_epoch(trainer.current_epoch + 1)
++
++    def on_validation_epoch_start(self, trainer, pl_module):
++        self._val_start = time.time()
++
++    def on_validation_epoch_end(self, trainer, pl_module):
++        if not trainer.sanity_checking:
++            self.val_seconds.append(round(time.time() - self._val_start, 1))
++
++
++class CheckpointEveryEpoch(ModelCheckpoint):
++    """[colab patch] The authors' ModelCheckpoint, plus a checkpoint to resume from after every epoch.
++
++    Lightning only rewrites last.ckpt in an epoch whose score enters the top k, so after a few
++    epochs without improvement last.ckpt is that many epochs old. This also writes
++    `resume-epoch=E-step=S.ckpt` at the end of every epoch, under a temporary name first so that a
++    cut-off write never replaces a good file, and keeps the newest `keep` of them. It is written in
++    the same hook, and so with the same loop state, as Lightning's own end-of-epoch checkpoints.
++    """
++
++    def __init__(self, *args, keep=2, **kwargs):
++        super().__init__(*args, **kwargs)
++        self._keep = keep
++        self._resume_step = None
++
++    def on_train_epoch_end(self, trainer, pl_module):
++        super().on_train_epoch_end(trainer, pl_module)   # first, so this epoch's top-k state is included
++        if (trainer.sanity_checking or trainer.fast_dev_run or trainer.state.fn != TrainerFn.FITTING
++                or not trainer.is_global_zero or self._resume_step == trainer.global_step):
++            return
++        folder = Path(self.dirpath)
++        folder.mkdir(parents=True, exist_ok=True)
++        path = folder / f'resume-epoch={trainer.current_epoch}-step={trainer.global_step}.ckpt'
++        temporary = path.with_suffix('.tmp')
++        trainer.save_checkpoint(temporary)
++        os.replace(temporary, path)
++        self._resume_step = trainer.global_step
++        older = sorted((p for p in folder.glob('resume-epoch=*.ckpt') if p != path), key=os.path.getmtime)
++        for stale in older[:max(0, len(older) - (self._keep - 1))]:
++            stale.unlink(missing_ok=True)
++
++
++class StopAfterEpoch(Callback):
++    """[colab patch] End training cleanly once `epochs` epochs are complete (used by the smoke test
++    to rehearse an interrupted run; the learning-rate schedules are still sized by --max_epochs)."""
++
++    def __init__(self, epochs):
++        self.epochs = epochs
++
++    def on_train_epoch_end(self, trainer, pl_module):
++        if trainer.current_epoch + 1 >= self.epochs:
++            trainer.should_stop = True
++
++
++def _batch_limit(value):
++    """Lightning's convention: an int is a number of batches, a float is a fraction of them."""
++    return float(value) if '.' in value else int(value)
++
++
+ def next_version(folder):
+     """Return the next numeric version for a log directory."""
+     folder = Path(folder)
+@@ -80,6 +161,14 @@ def build_parser():
+     parser.add_argument('--check_val_every_n_epoch', type=int, default=1)
+     parser.add_argument('--plot', type=parse_bool, default=False)
+     parser.add_argument('--mode', choices=MODEL_CLASSES, default='infill')
++    # [colab patch] Resume after a Colab disconnect, and cap batches for quick smoke tests.
++    parser.add_argument('--resume_ckpt', type=str, default=None,
++                        help='Checkpoint to resume from (e.g. .../checkpoints/last.ckpt).')
++    parser.add_argument('--limit_train_batches', type=_batch_limit, default=1.0)
++    parser.add_argument('--limit_val_batches', type=_batch_limit, default=1.0)
++    parser.add_argument('--seed', type=int, default=2024, help='Original value: 2024.')
++    parser.add_argument('--stop_after_epoch', type=int, default=None,
++                        help='Stop cleanly after this many epochs in total (rehearses an interruption).')
+ 
+     partial_args, _ = parser.parse_known_args()
+     MODEL_CLASSES[partial_args.mode].add_model_specific_args(
+@@ -88,16 +177,22 @@ def build_parser():
+ 
+ 
+ def main():
+-    pl.seed_everything(2024, workers=True)
+     args = build_parser().parse_args()
++    pl.seed_everything(args.seed, workers=True)
+ 
+     model = MODEL_CLASSES[args.mode](args)
+     model.add_extra_param(args)
+     datamodule = ArgoverseV2DataModule(**vars(args))
+ 
+-    checkpoint = ModelCheckpoint(
+-        monitor=CHECKPOINT_MONITORS[args.mode], save_top_k=5, mode='min')
+-    callbacks = [checkpoint, LearningRateMonitor(logging_interval='epoch')]
++    monitor = CHECKPOINT_MONITORS[args.mode]
++    checkpoint = CheckpointEveryEpoch(
++        monitor=monitor, save_top_k=5, mode='min',
++        filename='{epoch}-{step}-{' + monitor + ':.4f}',  # [colab patch] score in the file name
++        save_last=True)  # [colab patch] last.ckpt for resuming
++    timer = EpochTimer(after_epoch=lambda epochs: write_run_info('running', epochs))
++    callbacks = [checkpoint, LearningRateMonitor(logging_interval='epoch'), timer]
++    if args.stop_after_epoch is not None:
++        callbacks.append(StopAfterEpoch(args.stop_after_epoch))
+ 
+     experiment_dir = Path(f'logs_{args.mode}')
+     experiment_dir.mkdir(parents=True, exist_ok=True)
+@@ -119,8 +214,49 @@ def main():
+         check_val_every_n_epoch=args.check_val_every_n_epoch,
+         num_sanity_val_steps=1,
+         gradient_clip_val=1,
++        limit_train_batches=args.limit_train_batches,
++        limit_val_batches=args.limit_val_batches,
+     )
+-    trainer.fit(model, datamodule)
++    def write_run_info(status, epochs_completed):
++        """[colab patch] Record where the checkpoints are and how long training took. Rewritten
++        after every epoch ('running') and once more when fit() returns ('finished')."""
++        run_info = {
++            'mode': args.mode,
++            'status': status,
++            'log_dir': str(log_dir),
++            'best_model_path': checkpoint.best_model_path,
++            'best_model_score': (float(checkpoint.best_model_score)
++                                 if checkpoint.best_model_score is not None else None),
++            'monitor': CHECKPOINT_MONITORS[args.mode],
++            'last_model_path': checkpoint.last_model_path,
++            'resumed_from': args.resume_ckpt,
++            'fit_seconds': round(time.time() - started, 1),
++            'epoch_seconds': timer.epoch_seconds,
++            'val_seconds': timer.val_seconds,
++            'epochs_completed': epochs_completed,
++            'global_step': trainer.global_step,
++            'num_train_scenarios': len(datamodule.train_dataset),
++            'num_val_scenarios': len(datamodule.val_dataset),
++            'gpu': torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'cpu',
++            'peak_gpu_memory_gb': (round(torch.cuda.max_memory_allocated() / 1e9, 2)
++                                   if torch.cuda.is_available() else None),
++            'args': {key: value for key, value in vars(args).items()
++                     if isinstance(value, (str, int, float, bool, type(None)))},
++        }
++        with open(log_dir / 'run_info.json.tmp', 'w') as handle:
++            json.dump(run_info, handle, indent=2)
++        os.replace(log_dir / 'run_info.json.tmp', log_dir / 'run_info.json')
++
++    started = time.time()
++    # Our checkpoints store the argparse Namespace in hparams, which PyTorch >= 2.6 refuses to
++    # unpickle with its default weights_only=True; they are our own files, so allow it.
++    trainer.fit(model, datamodule, ckpt_path=args.resume_ckpt,
++                weights_only=False if args.resume_ckpt else None)
++
++    if trainer.is_global_zero:
++        write_run_info('finished', trainer.current_epoch)
++        print(f'Best checkpoint: {checkpoint.best_model_path}')
++        print(f'Run info written to {log_dir / "run_info.json"}')
+ 
+ 
+ if __name__ == '__main__':
+diff --git a/val_TD.py b/val_TD.py
+index baa421b..a9cac97 100644
+--- a/val_TD.py
++++ b/val_TD.py
+@@ -1,4 +1,7 @@
+ from argparse import ArgumentParser, SUPPRESS
++import json
++import os
++import time
+ import warnings
+ 
+ import pytorch_lightning as pl
+@@ -57,6 +60,17 @@ def load_models(args):
+     return loaded
+ 
+ 
++def _batch_limit(value):
++    """Lightning's convention: an int is a number of batches, a float is a fraction of them."""
++    return float(value) if '.' in value else int(value)
++
++
++def _plain(namespace):
++    """JSON-friendly copy of an argparse Namespace."""
++    return {key: value for key, value in vars(namespace).items()
++            if isinstance(value, (str, int, float, bool, type(None)))}
++
++
+ def build_parser():
+     parser = ArgumentParser()
+     parser.add_argument('--root', type=str, required=True)
+@@ -70,6 +84,17 @@ def build_parser():
+     parser.add_argument('--network_mode', choices=['val', 'test'], default='val')
+     parser.add_argument('--mode', choices=['hl', 'infill', 'both', 'end2end'], default='hl',
+                         help="Validate one model, both independently, or the chained end-to-end pipeline.")
++    # [eval patch] Options added for the replication runs.
++    parser.add_argument('--eval_infill_mode', type=int, choices=[0, 1, 2, 3], default=0,
++                        help='Infill hard constraints: 0 initial+goal, 1 initial, 2 goal, 3 none.')
++    parser.add_argument('--bridge_only_baseline', action='store_true',
++                        help='Score the straight-line bridge alone (extra baseline, not in the paper).')
++    parser.add_argument('--metrics_json', type=str, default=None,
++                        help='Write the final validation metrics (and run time) to this JSON file.')
++    parser.add_argument('--limit_val_batches', type=_batch_limit, default=1.0,
++                        help='Number of batches (e.g. 2) or fraction (e.g. 0.25); default all.')
++    parser.add_argument('--seed', type=int, default=2023,
++                        help='Seed for diffusion sampling. Original value: 2023.')
+ 
+     partial_args, _ = parser.parse_known_args()
+     if partial_args.mode == 'hl':
+@@ -102,10 +127,13 @@ def build_parser():
+ 
+ 
+ if __name__ == '__main__':
+-    pl.seed_everything(2023, workers=True)
+     args = build_parser().parse_args()
+-    trainer = pl.Trainer(accelerator=args.accelerator, devices=args.devices, strategy='auto')
++    pl.seed_everything(args.seed, workers=True)
++    trainer = pl.Trainer(accelerator=args.accelerator, devices=args.devices, strategy='auto',
++                         limit_val_batches=args.limit_val_batches,
++                         limit_test_batches=args.limit_val_batches)
+ 
++    all_metrics = {}
+     for mode, model in load_models(args):
+         num_infill_steps = model.num_infill_steps if mode in ('infill', 'end2end') else -1
+         dataset = {'argoverse_v2': ArgoverseV2Dataset}[model.dataset](
+@@ -117,7 +145,25 @@ if __name__ == '__main__':
+             persistent_workers=args.persistent_workers and args.num_workers > 0)
+ 
+         print(f'Running {args.network_mode} for {mode} model')
++        started = time.time()
+         if args.network_mode == 'val':
+-            trainer.validate(model, dataloader)
++            results = trainer.validate(model, dataloader)
+         else:
+-            trainer.test(model, dataloader)
++            results = trainer.test(model, dataloader)
++        all_metrics[mode] = {
++            'metrics': {key: float(value) for key, value in (results[0] if results else {}).items()},
++            'num_scenarios': len(dataset),
++            'seconds': round(time.time() - started, 1),
++            # Hyperparameters the checkpoint was trained with (the model is rebuilt from these,
++            # not from this script's defaults).
++            'checkpoint_args': {name: _plain(sub.hparams['args']) for name, sub in
++                                (('hl', getattr(model, 'hl_model', None)),
++                                 ('infill', getattr(model, 'infill_model', None)),
++                                 (mode, model)) if sub is not None and 'args' in sub.hparams},
++        }
++
++    if args.metrics_json:
++        os.makedirs(os.path.dirname(os.path.abspath(args.metrics_json)), exist_ok=True)
++        with open(args.metrics_json, 'w') as handle:
++            json.dump({'cli_args': _plain(args), 'results': all_metrics}, handle, indent=2)
++        print(f'Saved metrics to {args.metrics_json}')
