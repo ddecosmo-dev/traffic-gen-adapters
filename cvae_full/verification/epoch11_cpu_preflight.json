@@ -1,0 +1,25 @@
+{
+  "status": "verified",
+  "device": "cpu",
+  "last_checkpoint": {
+    "path": "/content/drive/MyDrive/TrafficDiffuser/runs/cvae_full_av2_a100_seed42/checkpoints/last.ckpt",
+    "epoch": 11,
+    "global_step": 68728,
+    "sha256": "bc91684c275852000f746e2794353dca6b4fe4871bab76ff4bb06737fe3aba46"
+  },
+  "best_checkpoint": {
+    "path": "/content/drive/MyDrive/TrafficDiffuser/runs/cvae_full_av2_a100_seed42/checkpoints/best-08-056232.ckpt",
+    "epoch": 9,
+    "global_step": 56232,
+    "sha256": "20767b23bf5700366c07f5ce48bca538a702c4d9900867572148f67d65d5f87b"
+  },
+  "target_epochs": 30,
+  "target_updates": 187440,
+  "model_and_optimizer_tensors_finite": true,
+  "configuration_matches_plan": true,
+  "source_and_versions_match_plan": true,
+  "completed_epoch_reports_verified": 11,
+  "source_schema_version": 2,
+  "map_encoder_sha256": "2346b737cd60e5050f9b6e6f7abcba5b802a78ce4989a9df8d7a6c2305e829fa",
+  "complete_model_implementation_sha256": "44eedfbeae59eaa09b295b4ae76d81aa2145ef351a79de6323b28eb1e61ec118"
+}

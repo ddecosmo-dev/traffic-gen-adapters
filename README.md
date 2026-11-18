@@ -82,3 +82,13 @@ run it, and the results of the Nov 12 to 13 run.
 
 `trafficdiffuser_colab/subset_ids/group_*.txt` are copies of `manifests/` (train, val, test) so that the folder runs on its
 own when uploaded to Google Drive. If the manifests change, copy them over those files.
+
+## CVAE full-data continuation
+
+[`cvae_full/`](cvae_full/README.md) contains Ming's CVAE infiller, the guarded
+continuation notebook for its existing full-data run, and a verified A100 map
+encoder optimization. It uses all 199,908 official training scenarios and the
+same fixed team validation/test IDs. Its training scope therefore differs from
+the 5%-data deterministic infiller described above. The folder includes readable
+source, exact source hashes, real optimization checks and CPU checkpoint-health
+evidence; it does not retrain the baseline or claim that the full run is complete.

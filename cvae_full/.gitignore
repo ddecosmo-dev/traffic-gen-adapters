@@ -1,0 +1,13 @@
+upstream/
+runs/
+data/
+outputs/
+*.ckpt
+*.partial
+*.part
+*.tar
+*.pkl
+*.log
+.venv/
+__pycache__/
+.env

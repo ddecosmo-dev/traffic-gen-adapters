@@ -1,0 +1,6 @@
+# Preserve exact source bytes and existing CRLFs used by checkpoint fingerprints.
+* -text whitespace=cr-at-eol
+# Imported, fingerprinted sources retain their existing upstream whitespace.
+colab/qcnet_map_encoder_*.py whitespace=cr-at-eol,-blank-at-eol
+extension/*.py whitespace=cr-at-eol,-blank-at-eof
+extension/cvae_ext/*.py whitespace=cr-at-eol,-blank-at-eof
