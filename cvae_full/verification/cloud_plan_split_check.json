@@ -1,0 +1,14 @@
+{
+  "checked_at_utc": "2026-11-18T20:05:59.509Z",
+  "train": 199908,
+  "val": 1250,
+  "test": 2499,
+  "vh": "61abfa89bea344234a7cb6d91937115bd9b10d74e478ddb9433ebf992561862a",
+  "th": "87d0dc5460f069f3dbe796044e9b6e5ad67243eabebfef88e827a9802816b3d7",
+  "schema": 2,
+  "latent_dim": 16,
+  "batch": 32,
+  "precision": "32-true",
+  "seed": 42,
+  "team_manifest_ids_match": true
+}

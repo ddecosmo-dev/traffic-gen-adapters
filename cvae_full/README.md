@@ -5,11 +5,12 @@ the implementation used for the existing full-data run and its verified A100
 performance optimization. It does not launch deterministic-infiller or
 high-level endpoint-model training.
 
-The current experiment has an independently checked checkpoint after **11
-completed epochs / 68,728 optimizer updates**. The continuation targets 30
-epochs / 187,440 updates. At this code export, the new Colab runtime is rebuilding
-its temporary full-data cache; this folder is **not a claim that all 30 epochs
-or final evaluation have finished**.
+The continuation started from the independently checked **epoch-11 checkpoint /
+68,728 optimizer updates**. Its first optimized full-data epoch has now completed:
+**epoch 12 / 74,976 updates**, with model and optimizer tensors independently
+checked on CPU. Epoch 13 is running as of the Nov 18 verification update.
+The target remains 30 epochs / 187,440 updates; these intermediate records
+do **not** claim completed 30-epoch training or final test results.
 
 ## Data and comparison scope
 
@@ -108,6 +109,33 @@ benchmark with temporary models restored from the epoch-11 checkpoint, not a
 measurement of a complete full-data epoch. Preparation, validation and Drive
 checkpoint writes must be included when estimating end-to-end cost. No actual
 H100 was allocated, so there is no H100 speed/cost result to report.
+
+### First complete optimized epoch: measured, not extrapolated
+
+The full 199,908-scene **epoch 12 completed in 1,032.72 seconds (17.21 minutes)**
+on the A100-SXM4-80GB. CPU verification confirmed the epoch-12 checkpoint at
+74,976 updates, finite model/optimizer tensors, matching configuration, source
+and package versions, and all 12 completed epoch reports. Training then advanced
+to epoch 13.
+
+The previous epoch in the earlier A100-SXM4-40GB session took 4,368.88 seconds
+(72.81 minutes). That cross-session observation includes a change of hardware
+profile; use the separate same-device controlled test above for the isolated
+implementation speed ratio.
+
+At the observed Colab rate of 8.88 CU/hour, the measured epoch corresponds to
+about **2.55 CU**. From the completed-epoch-12 reference point, another 18 epochs
+would take approximately **5.2 hours / 46 CU** at that speed. This is an estimate:
+initial data preparation, final evaluation, retries and checkpoint I/O outside
+the epoch callback timer are excluded. A training-time observer sample recorded
+mean GPU busy of 56.9%, 26,002 MiB peak device-memory use in that sample,
+and 6.18 updates/second over the latest progress interval. GPU busy is not the
+percentage of peak FLOPS.
+
+See `verification/first_optimized_full_epoch.json`,
+`verification/epoch12_cpu_preflight.json` and
+`verification/cloud_plan_split_check.json` for the actual records. The initial
+epoch-11 evidence and embedded-source release manifest remain as exported.
 
 The certificate checks 256 randomized mask cases, exact point masks, prior
 predictions, gradients, optimizer state and updated parameters. The first-step
