@@ -5,14 +5,19 @@ the implementation used for the existing full-data run and its verified A100
 performance optimization. It does not launch deterministic-infiller or
 high-level endpoint-model training.
 
-The performance-optimized continuation started from verified **epoch 11 /
-68,728 updates**. Its target is 30 epochs / 187,440 updates. The original
-checkpoint callback later logged epoch 30 but left `last.ckpt` at **epoch 27 /
-168,696 updates** because the validation score did not improve enough for the
-retained top-two checkpoints. Final verification rejected that attempt. The
-verified epoch-27 checkpoint and earlier logs were preserved; only epochs
-28–30 are being replayed with the tested durability repair described below.
-No final training or test completion is claimed in this intermediate export.
+The full-data CVAE run is **complete: 30 epochs / 187,440 optimizer updates**.
+The final checkpoint was loaded on CPU, with finite model and optimizer tensors,
+matching configuration/source/version pins, and all 30 epoch reports checked.
+The 2,499-scene test CSV is complete, finite and agrees with its saved summary.
+Validation selected the epoch-18 checkpoint for evaluation. Final weights and
+verification files are saved in Drive; the completed A100 runtime was released.
+
+The performance-optimized continuation started at completed epoch 11. Its
+original checkpoint callback later logged epoch 30 while `last.ckpt` remained
+at epoch 27, so that attempt failed final verification. The epoch-27 checkpoint
+was backed up, persistence was repaired and tested, and only epochs 28–30 were
+replayed. The lost attempt's 51.89 minutes are recorded separately, rather than
+being omitted from the training-time accounting. No baseline was retrained.
 
 ## Data and comparison scope
 
@@ -78,8 +83,8 @@ Schema 3 keeps all schema-2 scientific configuration and source pins. The new
 driver is checked against the old driver with exactly five approved
 checkpoint/recovery substitutions. The old plan, a checkpoint backup and
 migration proof are preserved. It does not accept arbitrary source changes.
-Recovery replays three lost epochs, adding about 52 minutes at the measured
-speed; that overhead must be reported separately from retained epoch time.
+Recovery replayed three lost epochs in 51.98 minutes. The discarded original
+executions took 51.89 minutes; both are retained in the timing evidence.
 
 ## Continue the existing experiment in Colab
 
@@ -154,19 +159,24 @@ The previous epoch in the earlier A100-SXM4-40GB session took 4,368.88 seconds
 profile; use the separate same-device controlled test above for the isolated
 implementation speed ratio.
 
-At the observed Colab rate of 8.88 CU/hour, the measured epoch corresponds to
-about **2.55 CU**. From the completed-epoch-12 reference point, another 18 epochs
-would take approximately **5.2 hours / 46 CU** at that speed. This is an estimate:
-initial data preparation, final evaluation, retries and checkpoint I/O outside
-the epoch callback timer are excluded. A training-time observer sample recorded
-mean GPU busy of 56.9%, 26,002 MiB peak device-memory use in that sample,
-and 6.18 updates/second over the latest progress interval. GPU busy is not the
-percentage of peak FLOPS.
+Across all **19 retained optimized epochs**, mean epoch time was **1,036.99
+seconds (17.28 minutes)** and retained epoch time totaled **5.47 hours**.
+Including the three discarded original epoch executions, the optimized phase
+executed **6.34 hours** of completed epoch loops. Across all 30 retained epochs,
+including the earlier unoptimized sessions, recorded epoch time was **18.62
+hours**, or **19.49 hours** with the discarded attempt included. These are
+callback timings, not total runtime or billing durations: setup, profiling,
+repair work, idle gaps and final evaluation are excluded, as is checkpoint I/O
+outside the epoch callback timer. See `verification/final_completion_check.json`.
 
-See `verification/first_optimized_full_epoch.json`,
+The first training-time observer sample recorded mean GPU busy of 56.9%,
+26,002 MiB peak device-memory use in that sample, and 6.18 updates/second over
+its latest progress interval. GPU busy is not the percentage of peak FLOPS and
+this sample is not a claim of 100% utilization throughout the full run.
+Historical first-epoch and split records remain in
+`verification/first_optimized_full_epoch.json`,
 `verification/epoch12_cpu_preflight.json` and
-`verification/cloud_plan_split_check.json` for the actual records. The initial
-epoch-11 evidence and embedded-source release manifest remain as exported.
+`verification/cloud_plan_split_check.json`.
 
 The certificate checks 256 randomized mask cases, exact point masks, prior
 predictions, gradients, optimizer state and updated parameters. The first-step
@@ -180,6 +190,40 @@ checksums and saved configuration, and adds the certified map encoder,
 continuation driver and source guard. Unknown revisions are rejected. It keeps
 the original plan as a separate backup rather than accepting arbitrary source
 changes.
+
+## Final recorded-endpoint evaluation
+
+These are CVAE-only results on the team's 2,499-scene held-out list, with eight
+joint prior samples per scene. The test set did not choose the checkpoint.
+
+| Metric | Result |
+| --- | ---: |
+| Mean ADE across prior draws | 0.9231 m |
+| Best-of-eight joint-scene ADE | 0.4939 m |
+| Energy score | 0.8355 m |
+| Mean pairwise trajectory distance | 0.8121 m |
+| Acceleration tail rate above the training-derived threshold | 4.706% |
+| Recorded-trajectory tail rate at the same threshold | 5.841% |
+| Acceleration-histogram JSD | 0.003974 nats |
+
+The acceleration threshold is the training set's 95th percentile, **6.4202
+m/s²**. Its tail rate is a distribution diagnostic, not a universal physical
+feasibility or safety bound; a rate below the recorded data can also indicate
+suppressed motion variability. Validation kept the original predictions and
+no smoothing candidate was applied in this run. The training acceleration
+penalty remained disabled. Collision and off-road rates were not measured by
+this full-data evaluation; these numbers are not substitutes for them.
+
+This is one training seed, recorded-endpoint infilling and one team's held-out
+split. It is not an evaluation of the full generated-endpoint pipeline or a
+full-paper reproduction. Best-of-eight is an oracle reconstruction metric and
+must be presented beside the mean error. The repository's currently documented
+5%-data deterministic infiller does not establish a matched-training-data
+baseline for this full-data CVAE. No overall superiority claim is made.
+
+`verification/final_evaluation_result.json` exports the actual result record;
+`verification/final_completion_check.json` records the CPU/CSV checks and
+checkpoint SHA-256 values. The exports do not include trained weights.
 
 ## Files to read
 
@@ -230,6 +274,6 @@ snapshot and project sources retain their existing notices and provenance:
 [CL2-UWaterloo/TrafficDiffuser](https://github.com/CL2-UWaterloo/TrafficDiffuser),
 commit `ba0d5d1841ebd045caf95bcd6a0e97ad4337d116`.
 
-Final checkpoint health and model-quality results must be reported after the
-full run completes. This contribution contains no dataset, trained checkpoint,
-account credential or assertion of a full-paper reproduction.
+Final checkpoint health and CVAE-only metrics are exported above. This
+contribution contains no dataset, trained weights, account credential or
+assertion of a full-paper reproduction.

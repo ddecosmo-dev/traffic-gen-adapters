@@ -425,10 +425,14 @@
     "minimum_resume_global_step": 68728
   },
   "status_at_export": {
-    "training_complete_claimed": false,
+    "training_complete_claimed": true,
+    "evaluation_complete_claimed": true,
     "source_schema_version": 3,
-    "recovery_checkpoint_completed_epoch": 27,
-    "recovery_checkpoint_global_step": 168696,
-    "reason": "Original callback left last.ckpt stale at epoch 27 after logging epoch 30; replaying only epochs 28-30 with unconditional saved-and-CPU-verified epoch checkpoints."
+    "completed_epochs": 30,
+    "optimizer_updates": 187440,
+    "test_scenarios": 2499,
+    "final_checkpoint_sha256": "8daf0b348c9f8b33e76b10602d13c4241b8b715ea3da27c5d3f4da1f62200792",
+    "final_verification": "verification/final_completion_check.json",
+    "note": "Epochs 28-30 were replayed after a stale-last checkpoint failure. Discarded and replay time are reported separately."
   }
 }

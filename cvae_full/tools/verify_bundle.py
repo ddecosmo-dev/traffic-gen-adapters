@@ -128,6 +128,32 @@ def verify(unpack_upstream=False):
     if not (recovery['model_and_optimizer_tensors_finite'] and recovery['configuration_matches_plan']
             and recovery['source_and_versions_match_plan']):
         raise ValueError('The saved recovery configuration or checkpoint did not verify')
+    completion_path = ROOT / 'verification/final_completion_check.json'
+    full_complete = False
+    if completion_path.is_file():
+        completion = json.loads(completion_path.read_text())
+        evaluation = json.loads((ROOT / 'verification/final_evaluation_result.json').read_text())
+        flags = ('training_complete', 'evaluation_complete', 'model_and_optimizer_tensors_finite',
+                 'configuration_and_source_verified', 'per_scene_csv_finite',
+                 'per_scene_csv_matches_summary', 'test_manifest_ids_match')
+        if completion['status'] != 'verified' or not all(completion[key] is True for key in flags):
+            raise ValueError('The exported final checks did not pass')
+        if (completion['completed_epochs'], completion['global_step'],
+                completion['source_schema_version']) != (30, 187440, 3):
+            raise ValueError('Unexpected final CVAE epoch, step or source version')
+        if (completion['train_scenarios'], completion['validation_scenarios'],
+                completion['test_scenarios']) != (199908, 1250, 2499):
+            raise ValueError('Unexpected completed-run split sizes')
+        for record, epoch in zip(completion['durable_epoch_checkpoint_records'], (28, 29, 30), strict=True):
+            if (record['epoch'], record['global_step']) != (epoch, epoch * 6248):
+                raise ValueError('The replayed completed-epoch checkpoint did not verify')
+        if (completion['final_checkpoint'] != evaluation['final_checkpoint']
+                or completion['test'] != evaluation['test']
+                or completion['complete_model_implementation_sha256'] != recovery['complete_model_implementation_sha256']):
+            raise ValueError('Final evidence refers to a different model or evaluation')
+        full_complete = True
+    if full_complete != bool(lock['status_at_export']['training_complete_claimed']):
+        raise ValueError('The release completion claim does not match its exported evidence')
     for source in ROOT.rglob('*'):
         if not source.is_file() or '.git' in source.parts or 'upstream' in source.relative_to(ROOT).parts:
             continue
@@ -142,7 +168,7 @@ def verify(unpack_upstream=False):
             'resume_checkpoint_completed_epochs': 27, 'resume_checkpoint_global_step': 168696,
             'source_schema_version': 3, 'checkpoint_persistence_regression': 'passed',
             'measured_short_probe_speed_ratio': certificate['conservative_speedup'],
-            'full_training_complete_claimed': False, 'upstream_unpacked': unpack_upstream}
+            'full_training_complete_claimed': full_complete, 'upstream_unpacked': unpack_upstream}
 
 
 if __name__ == '__main__':
