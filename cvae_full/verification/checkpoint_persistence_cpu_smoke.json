@@ -1,0 +1,22 @@
+{
+  "status": "passed",
+  "device": "cpu",
+  "pytorch": "2.7.1+cu128",
+  "lightning": "2.6.5",
+  "old_completed_epochs_logged": 4,
+  "old_last_completed_epoch": 2,
+  "old_last_was_stale": true,
+  "fixed_final_completed_epoch": 4,
+  "fixed_final_global_step": 16,
+  "fixed_every_epoch_cpu_verified": true,
+  "continuous_and_resumed_state_identical": true,
+  "original_checkpoint_callback_state_restored": true,
+  "tested_sources_sha256": {
+    "resume_durable_full.py": "fa1cb518dd7979f18546274a5334e095e29f5d151f88ed6823f1ff13fc1c4ea8",
+    "checkpoint_persistence.py": "99bd07062231df1ca3bbda1c1c9405ee6cf9e20cbcf7eeff8c53ced9ffe62198",
+    "preflight_durable_resume.py": "638998b6965699d45a2d4a7bc9f2db2737ff6c950209a0bb2b2a171532d77c0b",
+    "checkpoint_persistence_smoke.py": "f2c048e081cb5bc6c5b889bb16ecbd871d85b852162ab965294c2cbbb12c9db3",
+    "preflight_full_resume.py": "dda6913f21021136608ce2ce50e740bf30ac80db321dcd7c429911b53500ad7c"
+  },
+  "scope": "Toy CPU persistence regression; no official CVAE weights or epochs were modified."
+}

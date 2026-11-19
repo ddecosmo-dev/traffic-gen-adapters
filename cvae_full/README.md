@@ -5,12 +5,14 @@ the implementation used for the existing full-data run and its verified A100
 performance optimization. It does not launch deterministic-infiller or
 high-level endpoint-model training.
 
-The continuation started from the independently checked **epoch-11 checkpoint /
-68,728 optimizer updates**. Its first optimized full-data epoch has now completed:
-**epoch 12 / 74,976 updates**, with model and optimizer tensors independently
-checked on CPU. Epoch 13 is running as of the Nov 18 verification update.
-The target remains 30 epochs / 187,440 updates; these intermediate records
-do **not** claim completed 30-epoch training or final test results.
+The performance-optimized continuation started from verified **epoch 11 /
+68,728 updates**. Its target is 30 epochs / 187,440 updates. The original
+checkpoint callback later logged epoch 30 but left `last.ckpt` at **epoch 27 /
+168,696 updates** because the validation score did not improve enough for the
+retained top-two checkpoints. Final verification rejected that attempt. The
+verified epoch-27 checkpoint and earlier logs were preserved; only epochs
+28–30 are being replayed with the tested durability repair described below.
+No final training or test completion is claimed in this intermediate export.
 
 ## Data and comparison scope
 
@@ -51,8 +53,33 @@ trajectories to the posterior.
   a new shared generated-endpoint model.
 
 The implementation also contains the earlier 5% training entry point for
-reference. The continuation notebook calls **`colab/resume_optimized_full.py`**,
+reference. The continuation notebook calls **`colab/resume_durable_full.py`**,
 not that entry point.
+
+## Durable completed-epoch checkpoints
+
+`colab/checkpoint_persistence.py` retains the original top-two validation
+selection and callback-state key. It additionally writes `last.ckpt` at every
+completed epoch, using the existing local serialization and atomic Drive
+replacement. It immediately loads the file on CPU and verifies epoch, global
+step, configuration and finite model/optimizer tensors. Each success prints
+`DURABLE_EPOCH_CHECKPOINT_VERIFIED` and creates a per-epoch verification JSON.
+A progress log alone is insufficient evidence that a checkpoint was saved.
+
+A CPU regression on the pinned cloud environment reproduces the old stale-last
+behavior with worsening validation scores. It checks every repaired epoch,
+restores the original callback's top-k history, and compares model, optimizer
+and scheduler states after continuous versus interrupted/resumed training.
+The states are identical in this controlled fixture. The passed report is in
+`verification/checkpoint_persistence_cpu_smoke.json`; the real epoch-27 CPU
+preflight is in `verification/epoch27_durable_cpu_preflight.json`.
+
+Schema 3 keeps all schema-2 scientific configuration and source pins. The new
+driver is checked against the old driver with exactly five approved
+checkpoint/recovery substitutions. The old plan, a checkpoint backup and
+migration proof are preserved. It does not accept arbitrary source changes.
+Recovery replays three lost epochs, adding about 52 minutes at the measured
+speed; that overhead must be reported separately from retained epoch time.
 
 ## Continue the existing experiment in Colab
 
@@ -68,25 +95,30 @@ project files supplied here. There is no dependency on Ming's laptop paths.
    `MyDrive/TrafficDiffuser/runs/cvae_full_av2_a100_seed42`.
 3. Keep the original `plan.json`, checkpoints, epoch reports and
    `performance/map_mask_a100/equivalence_and_speed.json` together. An optimized
-   run also keeps `plan.before_vectorized_map.json`. Copying just a weights file
+   run also keeps `plan.before_vectorized_map.json`. The durability repair also
+   requires `plan.before_checkpoint_persistence_fix.json`,
+   `performance/checkpoint_persistence_cpu_smoke.json` and
+   `verification/checkpoint_persistence_source_upgrade.json`. Copying just a weights file
    is insufficient for this guarded continuation.
 4. Run the notebook once, using only one live training session for this run.
    Setup verifies checkpoint tensors, optimizer state, configuration, source
    hashes, versions and completed epoch reports on CPU **before downloading
    the full dataset**.
 5. A new runtime rebuilds its local data/cache. Preparation is not training.
-   Confirm `FULL_AV2_RESUME epoch=11 step=68728` (or a later verified completed
+   Confirm `FULL_AV2_RESUME epoch=27 step=168696` (or a later verified completed
    checkpoint), followed by advancing `FULL_PROGRESS` messages.
 
 The continuation refuses to start from scratch or from a checkpoint earlier
-than epoch 11. It retains the complete optimizer/scheduler state and the total
+than epoch 27. It retains the complete optimizer/scheduler state and the total
 30-epoch schedule. Its existing-run path and configuration are guarded; changing
 paths or hyperparameters is not an instruction to bypass the saved plan.
 
 The environment is pinned through the upstream `uv.lock`: Python 3.11,
 PyTorch 2.7.1+cu128 and Lightning 2.6.5 were used for the verified continuation.
 The reference `colab/train_full_cvae.py` is included byte-for-byte for provenance;
-the optimized schema-2 run must use the optimized continuation entry point.
+the repaired schema-3 run must use the durable continuation entry point.
+The old schema-2 driver remains for provenance and equivalence checking, not as
+this notebook's active entry point.
 
 ## What changed for A100 performance
 
@@ -115,8 +147,7 @@ H100 was allocated, so there is no H100 speed/cost result to report.
 The full 199,908-scene **epoch 12 completed in 1,032.72 seconds (17.21 minutes)**
 on the A100-SXM4-80GB. CPU verification confirmed the epoch-12 checkpoint at
 74,976 updates, finite model/optimizer tensors, matching configuration, source
-and package versions, and all 12 completed epoch reports. Training then advanced
-to epoch 13.
+and package versions, and all 12 completed epoch reports. Training subsequently continued; this is historical performance evidence.
 
 The previous epoch in the earlier A100-SXM4-40GB session took 4,368.88 seconds
 (72.81 minutes). That cross-session observation includes a change of hardware
@@ -156,11 +187,14 @@ changes.
 | --- | --- |
 | `extension/cvae_ext/core.py`, `model.py` | Scene latent model, posterior/prior and decoder integration |
 | `physics/try_acceleration.py` | Group CVAE wrapper, targets and data module; the full run disables its acceleration penalty |
-| `colab/resume_optimized_full.py` | Resume-only full-data training and final CVAE evaluation |
+| `colab/resume_durable_full.py` | Guarded full-data continuation with durable checkpoints and final CVAE evaluation |
+| `colab/checkpoint_persistence.py` | Every-epoch save/CPU check and strict schema-3 source migration |
+| `colab/checkpoint_persistence_smoke.py` | CPU regression for worsening scores and complete resume state |
+| `colab/resume_optimized_full.py` | Unchanged schema-2 reference for the checkpoint-only transformation |
 | `colab/train_full_cvae.py` | Unchanged reference full-data CVAE runner |
 | `colab/map_encoder_optimization.py` | Certified installation and strict plan/source migration |
 | `colab/qcnet_map_encoder_reference.py`, `qcnet_map_encoder_vectorized.py` | Readable reference and replacement map implementations |
-| `colab/preflight_full_resume.py` | CPU checkpoint/configuration/source validation |
+| `colab/preflight_durable_resume.py`, `preflight_full_resume.py` | CPU checkpoint/configuration/source validation, including schema-3 pins |
 | `colab/runtime_telemetry.py` | External GPU, CPU, progress and epoch-time observer |
 | `colab/test_map_optimization.py` | Controlled equivalence and throughput experiment |
 | `verification/` | Exported real A100 certificate and epoch-11 CPU check |

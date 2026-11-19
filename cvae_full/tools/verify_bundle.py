@@ -111,8 +111,23 @@ def verify(unpack_upstream=False):
     if certificate['checkpoint_sha256'] != health['last_checkpoint']['sha256']:
         raise ValueError('Performance test and CPU preflight refer to different checkpoints')
     train_source = ''.join(notebook['cells'][-1]['source'])
-    if "colab/resume_optimized_full.py" not in train_source or "colab/train_full_cvae.py" in train_source:
-        raise ValueError('The notebook does not invoke the guarded optimized continuation')
+    if "colab/resume_durable_full.py" not in train_source or "colab/train_full_cvae.py" in train_source:
+        raise ValueError('The notebook does not invoke the guarded durable continuation')
+    persistence = json.loads((ROOT / 'verification/checkpoint_persistence_cpu_smoke.json').read_text())
+    recovery = json.loads((ROOT / 'verification/epoch27_durable_cpu_preflight.json').read_text())
+    flags = ('old_last_was_stale', 'fixed_every_epoch_cpu_verified',
+             'continuous_and_resumed_state_identical', 'original_checkpoint_callback_state_restored')
+    if persistence['status'] != 'passed' or not all(persistence[key] is True for key in flags):
+        raise ValueError('The checkpoint-persistence regression did not pass')
+    for name, sha in persistence['tested_sources_sha256'].items():
+        if digest((ROOT / 'colab' / name).read_bytes()) != sha:
+            raise ValueError(f'The tested checkpoint repair differs: {name}')
+    if (recovery['status'], recovery['source_schema_version'], recovery['last_checkpoint']['epoch'],
+            recovery['last_checkpoint']['global_step']) != ('verified', 3, 27, 168696):
+        raise ValueError('Unexpected epoch-27 recovery evidence')
+    if not (recovery['model_and_optimizer_tensors_finite'] and recovery['configuration_matches_plan']
+            and recovery['source_and_versions_match_plan']):
+        raise ValueError('The saved recovery configuration or checkpoint did not verify')
     for source in ROOT.rglob('*'):
         if not source.is_file() or '.git' in source.parts or 'upstream' in source.relative_to(ROOT).parts:
             continue
@@ -124,7 +139,8 @@ def verify(unpack_upstream=False):
     return {'status': 'verified', 'readable_project_files': len(lock['project_files']),
             'pinned_upstream_files': len(lock['upstream_files']), 'notebook_cells': len(notebook['cells']),
             'team_manifest_counts': split_counts, 'full_training_scenarios': 199908,
-            'resume_checkpoint_completed_epochs': 11, 'resume_checkpoint_global_step': 68728,
+            'resume_checkpoint_completed_epochs': 27, 'resume_checkpoint_global_step': 168696,
+            'source_schema_version': 3, 'checkpoint_persistence_regression': 'passed',
             'measured_short_probe_speed_ratio': certificate['conservative_speedup'],
             'full_training_complete_claimed': False, 'upstream_unpacked': unpack_upstream}
 

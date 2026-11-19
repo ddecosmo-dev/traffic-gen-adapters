@@ -3,8 +3,8 @@
   "upstream_commit": "ba0d5d1841ebd045caf95bcd6a0e97ad4337d116",
   "team_manifest_revision": "3ef178b5e4661de76d65280d88e5aaa5e684d8b8",
   "notebook": "notebooks/TrafficDiffuser_CVAE_Full_Optimized_Resume_A100.ipynb",
-  "notebook_sha256": "1027992c9faf74f9f1a011f32d7b05b3a133cb5bdd2e96431454ebbce309cd4e",
-  "bundle_sha256": "2e39eb09f41b56be6564e4398dd751154ddc14fdae8b2c1d7b89c6dd58094ff7",
+  "notebook_sha256": "ae3f09ad0f59672982de9b4e3148fb117c4a9f65bceb0d9d51c21fba9e70ce6f",
+  "bundle_sha256": "fd2de2dcf937bf9d5db1e949538f2f9535625b26c5214b0416f670350d0e5e8a",
   "project_files": [
     {
       "path": "extension/apply_overlay.py",
@@ -160,6 +160,26 @@
       "path": "colab/map_encoder_optimization.py",
       "sha256": "75c9380a134cfaf814cc3275f1838bf43c109fb7a6dcfc1679b8be793e8ff1ea",
       "bytes": 7094
+    },
+    {
+      "path": "colab/checkpoint_persistence.py",
+      "sha256": "99bd07062231df1ca3bbda1c1c9405ee6cf9e20cbcf7eeff8c53ced9ffe62198",
+      "bytes": 10348
+    },
+    {
+      "path": "colab/checkpoint_persistence_smoke.py",
+      "sha256": "f2c048e081cb5bc6c5b889bb16ecbd871d85b852162ab965294c2cbbb12c9db3",
+      "bytes": 6863
+    },
+    {
+      "path": "colab/preflight_durable_resume.py",
+      "sha256": "638998b6965699d45a2d4a7bc9f2db2737ff6c950209a0bb2b2a171532d77c0b",
+      "bytes": 733
+    },
+    {
+      "path": "colab/resume_durable_full.py",
+      "sha256": "fa1cb518dd7979f18546274a5334e095e29f5d151f88ed6823f1ff13fc1c4ea8",
+      "bytes": 15619
     }
   ],
   "upstream_files": [
@@ -404,5 +424,11 @@
     "minimum_resume_completed_epoch": 11,
     "minimum_resume_global_step": 68728
   },
-  "status_at_export": "Epoch 11 checkpoint CPU-verified; optimization GPU-verified; full continuation still rebuilding its temporary graph cache. Not a completed 30-epoch result."
+  "status_at_export": {
+    "training_complete_claimed": false,
+    "source_schema_version": 3,
+    "recovery_checkpoint_completed_epoch": 27,
+    "recovery_checkpoint_global_step": 168696,
+    "reason": "Original callback left last.ckpt stale at epoch 27 after logging epoch 30; replaying only epochs 28-30 with unconditional saved-and-CPU-verified epoch checkpoints."
+  }
 }
