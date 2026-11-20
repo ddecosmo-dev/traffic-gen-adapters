@@ -41,6 +41,11 @@ def use_trafficdiffuser(repo_path: str | os.PathLike | None = None) -> Path:
             f"({loaded_file}). Call use_trafficdiffuser() before importing it."
         )
 
+    # TrafficDiffuser imports matplotlib. A notebook kernel's inline backend does not exist in
+    # TrafficDiffuser's own environment, so scripts started from a notebook use the file backend.
+    if os.environ.get("MPLBACKEND", "").startswith("module://"):
+        os.environ["MPLBACKEND"] = "Agg"
+
     if str(repo) in sys.path:
         sys.path.remove(str(repo))
     sys.path.insert(0, str(repo))
