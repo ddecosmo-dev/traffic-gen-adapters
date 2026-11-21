@@ -275,6 +275,8 @@ class InfillBackbone(nn.Module):
             input_scale=input_scale,
         )
         self.qcnet_mapencoder.requires_grad_(False)
+        # Lightning does not call train() before fitting, so set the mode here as well.
+        self.qcnet_mapencoder.eval()
 
     @classmethod
     def from_baseline_checkpoint(cls, path, map_location="cpu", **kwargs) -> "InfillBackbone":
