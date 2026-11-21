@@ -1,0 +1,48 @@
+{
+  "model": "flow-matching infiller on the shared backbone",
+  "status": "finished",
+  "epochs_completed": 30,
+  "max_epochs": 30,
+  "global_step": 9390,
+  "newest_checkpoint": "/content/drive/MyDrive/10623_project/runs/flow_matching/checkpoints/epoch=30.ckpt",
+  "final_checkpoint": "/content/drive/MyDrive/10623_project/runs/flow_matching/checkpoints/epoch=30.ckpt",
+  "baseline_checkpoint": "/content/drive/MyDrive/10623_project/runs/baseline_full/logs_infill/version_1/TD/bdbcnwg7/checkpoints/epoch=29-step=9390-val_reg_loss_propose=1.3646.ckpt",
+  "num_train_scenarios": 9996,
+  "num_val_scenarios": 1250,
+  "trainable_parameters": 3082938,
+  "train_seconds_all_sessions": 2518.3,
+  "sessions": [
+    {
+      "started_at": "2026-11-21 17:05:01",
+      "from_epoch": 0,
+      "gpu": "NVIDIA L4",
+      "seconds": 2518.3,
+      "to_epoch": 30
+    }
+  ],
+  "args": {
+    "td_repo": "/content/TrafficDiffuser",
+    "baseline_ckpt": "/content/drive/MyDrive/10623_project/runs/baseline_full/logs_infill/version_1/TD/bdbcnwg7/checkpoints/epoch=29-step=9390-val_reg_loss_propose=1.3646.ckpt",
+    "root": "/content/av2_group_train_5pct",
+    "output_dir": "/content/drive/MyDrive/10623_project/runs/flow_matching",
+    "max_epochs": 30,
+    "batch_size": 32,
+    "num_workers": 8,
+    "lr": 0.0001,
+    "weight_decay": 0.0001,
+    "sigma": [
+      8.5,
+      4.0
+    ],
+    "num_samples": 8,
+    "sample_steps": 10,
+    "val_sample_every": 1,
+    "skip_ratio": 0.0,
+    "keep_every": 5,
+    "seed": 2024,
+    "accelerator": "auto",
+    "limit_train_batches": 1.0,
+    "limit_val_batches": 1.0,
+    "stop_after_epoch": null
+  }
+}
