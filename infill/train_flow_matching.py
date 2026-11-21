@@ -46,9 +46,14 @@ def completed_epochs(path: Path) -> int:
     return int(re.fullmatch(r"epoch=(\d+)\.ckpt", path.name).group(1))
 
 
+def epoch_checkpoints(folder: Path):
+    """The run's own checkpoint files (other files, such as Drive's conflict copies, are ignored)."""
+    return [path for path in folder.glob("epoch=*.ckpt") if re.fullmatch(r"epoch=\d+\.ckpt", path.name)]
+
+
 def newest_readable_checkpoint(folder: Path):
     """Return (path, checkpoint) of the newest checkpoint that loads, or (None, None)."""
-    candidates = sorted(folder.glob("epoch=*.ckpt"), key=completed_epochs, reverse=True)
+    candidates = sorted(epoch_checkpoints(folder), key=completed_epochs, reverse=True)
     for path in candidates:
         try:
             return path, torch.load(path, map_location="cpu", weights_only=False)
@@ -73,7 +78,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--num_samples", type=int, default=8, help="Samples per scene in validation")
     parser.add_argument("--sample_steps", type=int, default=10, help="Euler steps per sample in validation")
     parser.add_argument("--val_sample_every", type=int, default=1,
-                        help="Sample in validation every this many epochs (0 = never; the last epoch always)")
+                        help="Sample in validation every this many epochs, and in the last epoch (0 = never)")
+    parser.add_argument("--skip_ratio", type=float, default=0.0,
+                        help="0 = the network alone predicts the clean residual. > 0 adds the skip described in "
+                             "infill/flow_matching.py (try 0.3)")
     parser.add_argument("--keep_every", type=int, default=5,
                         help="Keep the checkpoint of every this many epochs (the newest two are always kept)")
     parser.add_argument("--seed", type=int, default=2024)
@@ -86,7 +94,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 # Settings that must not change between the sessions of one run.
-FIXED_SETTINGS = ("max_epochs", "batch_size", "lr", "weight_decay", "sigma", "seed", "limit_train_batches")
+FIXED_SETTINGS = ("max_epochs", "batch_size", "lr", "weight_decay", "sigma", "seed", "limit_train_batches",
+                  "skip_ratio")
 
 
 def main() -> None:
@@ -133,7 +142,7 @@ def main() -> None:
     model = FlowMatchingInfiller.from_baseline(
         args.baseline_ckpt, sigma=tuple(args.sigma), lr=args.lr, weight_decay=args.weight_decay,
         num_samples=args.num_samples, sample_steps=args.sample_steps,
-        val_sample_every=args.val_sample_every)
+        val_sample_every=args.val_sample_every, skip_ratio=args.skip_ratio)
     datamodule = ArgoverseV2DataModule(
         root=os.path.abspath(args.root), train_batch_size=args.batch_size,
         val_batch_size=args.batch_size, test_batch_size=args.batch_size, shuffle=True,
@@ -165,6 +174,11 @@ def main() -> None:
             seconds = round(time.time() - self.started, 1)
             metrics = {name: float(value) for name, value in trainer.callback_metrics.items()
                        if name.endswith("_epoch") or name.startswith("val_")}
+            # Lightning keeps the last value of a metric that was not logged this epoch.
+            sampled = bool(pl_module._val_totals and pl_module._val_totals["vehicles"])
+            if not sampled:
+                metrics = {name: value for name, value in metrics.items()
+                           if not name.endswith("ADE") and name != "val_spread"}
             row = {"epoch": done, "global_step": trainer.global_step, "seconds": seconds, **metrics}
             history[:] = [old for old in history if old["epoch"] < done] + [row]
 
@@ -175,7 +189,7 @@ def main() -> None:
             write_json(history_file, history)
             self.write_info(trainer, "running", done)
 
-            for old in checkpoints.glob("epoch=*.ckpt"):
+            for old in epoch_checkpoints(checkpoints):
                 number = completed_epochs(old)
                 keep = number > done - 2 or (args.keep_every > 0 and number % args.keep_every == 0)
                 if not keep:

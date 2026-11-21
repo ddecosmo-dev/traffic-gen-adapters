@@ -10,6 +10,12 @@ The flow runs in residual space (trajectory - bridge, vehicle-local frame):
     loss       masked MSE between x1_hat and x1 (the baseline's regression loss)
     sampling   Euler steps of dx/dt = (x1_hat - x) / (1 - t) from t = 0 to 1
 
+Optional skip (skip_ratio > 0): the prediction becomes
+    x1_hat = K(t) x_t + (1 - K(t) t) network,   K(t) = t r^2 / (t^2 r^2 + (1 - t)^2),  r = skip_ratio
+which is the exact answer when the residual is Gaussian around the network's output with
+r times the noise scale. It copies x_t as t goes to 1, so the network does not have to
+learn that. With skip_ratio = 0 the prediction is the network's output alone.
+
 A scene sample is one noise draw for all vehicles of the scene. K samples of
 a scene share one map encoding.
 
@@ -35,10 +41,23 @@ from .backbone import InfillBackbone
 # Flow
 # ==============================================================================
 
+# Validation also reports the loss at these fixed values of t.
+FIXED_T = (0.1, 0.5, 0.9)
+
 def noisy_input(x1: torch.Tensor, noise: torch.Tensor, t: torch.Tensor) -> torch.Tensor:
     """Return x_t = (1 - t) noise + t x1. t is (N,), one value per vehicle."""
     t = t.view(-1, 1, 1)
     return (1 - t) * noise + t * x1
+
+
+def predict_clean(backbone, context: Context, x_t: torch.Tensor, t, skip_ratio: float = 0.0) -> torch.Tensor:
+    """Predict the clean residual from the noisy one. t is a float or (N,), one value per vehicle."""
+    network = backbone.predict_x1(context, x_t, t)
+    if not skip_ratio:
+        return network
+    t = torch.as_tensor(t, dtype=x_t.dtype, device=x_t.device).expand(x_t.shape[0]).view(-1, 1, 1)
+    gain = t * skip_ratio ** 2 / (t ** 2 * skip_ratio ** 2 + (1 - t) ** 2)
+    return gain * x_t + (1 - gain * t) * network
 
 
 @torch.no_grad()
@@ -49,6 +68,7 @@ def sample_residual(
     num_steps: int = 10,
     sigma=residual_space.DEFAULT_SIGMA,
     generator: torch.Generator | None = None,
+    skip_ratio: float = 0.0,
 ) -> torch.Tensor:
     """Draw num_samples joint scene samples. Returns residuals, (num_samples, N, steps, 2).
 
@@ -61,7 +81,7 @@ def sample_residual(
     x = residual_space.sample_prior(repeated.mode, sigma, backbone.num_infill_steps, generator)
     for step in range(num_steps):
         t = step / num_steps
-        x1_hat = backbone.predict_x1(repeated, x, t)
+        x1_hat = predict_clean(backbone, repeated, x, t, skip_ratio)
         if step == num_steps - 1:
             x = x1_hat
         else:
@@ -91,6 +111,7 @@ class FlowMatchingInfiller(pl.LightningModule):
         num_samples: int = 8,
         sample_steps: int = 10,
         val_sample_every: int = 1,
+        skip_ratio: float = 0.0,
     ) -> None:
         super().__init__()
         self.save_hyperparameters()
@@ -101,6 +122,7 @@ class FlowMatchingInfiller(pl.LightningModule):
         self.num_samples = num_samples
         self.sample_steps = sample_steps
         self.val_sample_every = val_sample_every
+        self.skip_ratio = float(skip_ratio)
         self._val_totals = None
 
     @classmethod
@@ -119,8 +141,12 @@ class FlowMatchingInfiller(pl.LightningModule):
     # Training
     # --------------------------------------------------------------------------
 
-    def flow_loss(self, data, mode, generator: torch.Generator | None = None):
-        """Flow-matching loss of one batch. mode: an int, or 'random' for one per vehicle."""
+    def flow_loss(self, data, mode, generator: torch.Generator | None = None, fixed_t=None):
+        """Flow-matching loss of one batch. mode: an int, or 'random' for one per vehicle.
+
+        fixed_t: a sequence of t values. The loss at each of them, with the same noise, is
+        returned as a fifth item (used in validation to see how the loss depends on t).
+        """
         init_state, final_state = self.backbone.recorded_endpoints(data)
         n, device = init_state.shape[0], init_state.device
         if n == 0:
@@ -132,11 +158,22 @@ class FlowMatchingInfiller(pl.LightningModule):
         if generator is None:
             t_scene = torch.rand(context.num_scenes, device=device)
         else:
-            t_scene = torch.rand(context.num_scenes, generator=generator).to(device)
+            t_scene = torch.rand(context.num_scenes, generator=generator, device=generator.device).to(device)
         t = t_scene[context.scene_index]
         noise = residual_space.sample_prior(context.mode, self.sigma, x1.shape[1], generator)
-        x1_hat = self.backbone.predict_x1(context, noisy_input(x1, noise, t), t)
-        return residual_space.masked_mse(x1_hat, x1, valid), context, x1, valid
+
+        def loss_at(time):
+            x1_hat = predict_clean(self.backbone, context, noisy_input(x1, noise, time), time, self.skip_ratio)
+            return residual_space.masked_mse(x1_hat, x1, valid)
+
+        loss = loss_at(t)
+        if fixed_t is None:
+            return loss, context, x1, valid
+        at_fixed = [loss_at(torch.full_like(t, value)) for value in fixed_t]
+        return loss, context, x1, valid, at_fixed
+
+    def on_train_epoch_start(self) -> None:
+        self.backbone.train()      # keeps the frozen map encoder in evaluation mode
 
     def training_step(self, data, batch_idx):
         result = self.flow_loss(data, "random")
@@ -163,17 +200,21 @@ class FlowMatchingInfiller(pl.LightningModule):
 
     def validation_step(self, data, batch_idx):
         generator = torch.Generator().manual_seed(1000 + batch_idx)
-        result = self.flow_loss(data, residual_space.MODE_BOTH_FIXED, generator)
+        result = self.flow_loss(data, residual_space.MODE_BOTH_FIXED, generator, fixed_t=FIXED_T)
         if result is None:
             return
-        loss, context, x1, valid = result
-        self.log("val_flow_loss", loss, prog_bar=True, on_step=False, on_epoch=True, batch_size=1,
-                 sync_dist=True)
+        loss, context, x1, valid, at_fixed = result
+        options = dict(on_step=False, on_epoch=True, batch_size=1, sync_dist=True)
+        self.log("val_flow_loss", loss, prog_bar=True, **options)
+        # The loss at fixed t. A model that uses its noisy input has a much lower loss at
+        # t = 0.9 than at t = 0.1; a model that ignores it has about the same loss at every t.
+        for value, loss_at_value in zip(FIXED_T, at_fixed):
+            self.log(f"val_loss_t{round(100 * value):02d}", loss_at_value, **options)
         if not self._sampling_epoch():
             return
 
         samples = sample_residual(self.backbone, context, self.num_samples, self.sample_steps,
-                                  self.sigma, generator)
+                                  self.sigma, generator, self.skip_ratio)
         counts = valid.sum(-1).clamp(min=1)
         # ADE of every sample and vehicle, (K, N).
         ade = ((samples - x1).norm(dim=-1) * valid).sum(-1) / counts
@@ -232,7 +273,7 @@ class FlowMatchingInfiller(pl.LightningModule):
         context = self.backbone.encode_context(data, init_state, final_state, mode)
         residual = sample_residual(
             self.backbone, context, num_samples or self.num_samples, num_steps or self.sample_steps,
-            self.sigma, generator)
+            self.sigma, generator, self.skip_ratio)
         return (context.bridge.unsqueeze(0) + residual).transpose(0, 1)
 
     # --------------------------------------------------------------------------

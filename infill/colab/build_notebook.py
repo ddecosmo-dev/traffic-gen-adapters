@@ -41,6 +41,7 @@ MAX_EPOCHS = 30          # same as the baseline; do not change once training has
 BATCH_SIZE = 32          # same as the baseline; do not change once training has started
 LEARNING_RATE = 1e-4     # same as the baseline
 SIGMA = (8.5, 4.0)       # noise scale in metres, along and across the heading
+SKIP_RATIO = 0.0         # 0 = the planned model. 0.3 = the variant with a skip (see section 5); use another EXPERIMENT
 NUM_SAMPLES = 8          # samples per scene
 SAMPLE_STEPS = 10        # Euler steps per sample
 VAL_SAMPLE_EVERY = 1     # draw samples on the val split every this many epochs (the loss is computed every epoch)
@@ -213,7 +214,8 @@ Skipped once training has started.
 code("""
 TRAIN_COMMON = (f'--td_repo {q(REPO)} --baseline_ckpt {q(BASELINE_CKPT)} --root {q(TRAIN_ROOT)} '
                 f'--batch_size {BATCH_SIZE} --num_workers {NUM_WORKERS} --lr {LEARNING_RATE} '
-                f'--sigma {SIGMA[0]} {SIGMA[1]} --num_samples {NUM_SAMPLES} --sample_steps {SAMPLE_STEPS}')
+                f'--sigma {SIGMA[0]} {SIGMA[1]} --skip_ratio {SKIP_RATIO} --num_samples {NUM_SAMPLES} '
+                f'--sample_steps {SAMPLE_STEPS}')
 started = any(name.startswith('epoch=') for name in os.listdir(f'{RUN_DIR}/checkpoints')) \\
     if os.path.isdir(f'{RUN_DIR}/checkpoints') else False
 
@@ -243,6 +245,16 @@ md("""
 
 The long cell. After every epoch it writes a checkpoint and the epoch's numbers (`history.json`) to Drive.
 If the runtime disconnects, run the notebook again: training continues from the newest checkpoint.
+
+What to watch in the epoch lines:
+- `val_loss_t10`, `val_loss_t50`, `val_loss_t90`: the loss when the input is 10%, 50%, 90% signal. A model that uses
+  its noisy input has a much lower loss at `t90` than at `t10`. If the three stay about equal, the model ignores
+  the noise and its 8 samples will be nearly identical.
+- `val_spread`: the mean distance between two samples of the same vehicle, in metres. Near 0 means the same thing.
+- `val_mean_ADE` and `val_best_ADE`: mean and best-of-8 error (every vehicle weighted equally). The baseline is 0.617 m.
+
+If the samples stay nearly identical, train the variant: set `EXPERIMENT = 'flow_matching_skip'` and
+`SKIP_RATIO = 0.3` in section 0 and run all again. It passes the noisy input straight to the output as t goes to 1.
 """)
 code("""
 require_drive()
@@ -287,7 +299,8 @@ md("## 7. Training history\n\nOne row per epoch, from `history.json`.")
 code("""
 with open(f'{RUN_DIR}/history.json') as handle:
     history = json.load(handle)
-columns = ['epoch', 'seconds', 'train_flow_loss_epoch', 'val_flow_loss', 'val_mean_ADE', 'val_best_ADE', 'val_spread']
+columns = ['epoch', 'seconds', 'train_flow_loss_epoch', 'val_flow_loss', 'val_loss_t10', 'val_loss_t50',
+           'val_loss_t90', 'val_mean_ADE', 'val_best_ADE', 'val_spread']
 print(' | '.join(columns))
 for row in history:
     print(' | '.join(f'{row[name]:.4f}' if isinstance(row.get(name), float) else str(row.get(name, '-'))

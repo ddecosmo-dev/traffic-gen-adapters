@@ -181,7 +181,7 @@ def evaluate(args):
     report = {
         "model": "flow-matching infiller on the shared backbone, recorded endpoints fixed (mode 0)",
         "checkpoint": str(args.ckpt), "checkpoint_epochs_trained": checkpoint_epoch,
-        "sigma": list(model.sigma), "split_manifest": str(args.manifest), "scenes": len(rows),
+        "sigma": list(model.sigma), "skip_ratio": model.skip_ratio, "split_manifest": str(args.manifest), "scenes": len(rows),
         "limit_scenes": args.limit_scenes, "sampling_seed": SAMPLING_SEED,
         "acceleration_limit_mps2": args.acceleration_limit,
         "pytorch": str(torch.__version__), "python": platform.python_version(),

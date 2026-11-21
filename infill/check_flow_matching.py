@@ -43,7 +43,7 @@ def main() -> None:
     from transforms import TargetBuilder
 
     from infill import residual_space
-    from infill.flow_matching import FlowMatchingInfiller, noisy_input, sample_residual
+    from infill.flow_matching import FlowMatchingInfiller, noisy_input, predict_clean, sample_residual
 
     failures = []
 
@@ -54,7 +54,13 @@ def main() -> None:
             failures.append(name)
 
     torch.manual_seed(0)
-    model = FlowMatchingInfiller.from_baseline(args.ckpt).eval()
+    model = FlowMatchingInfiller.from_baseline(args.ckpt)
+    # The frozen map encoder must be in evaluation mode without anyone calling train() or eval().
+    check("map-encoder modules in training mode in a new model",
+          sum(module.training for module in model.backbone.qcnet_mapencoder.modules()), 0)
+    check("infiller modules in evaluation mode in a new model",
+          sum(not module.training for module in model.backbone.infiller.modules()), 0)
+    model.eval()
     baseline = TrajInfill.load_from_checkpoint(args.ckpt, map_location="cpu", weights_only=False).eval()
     # A copy whose added layers are no longer zero, as they will be after training.
     trained = copy.deepcopy(model)
@@ -68,7 +74,8 @@ def main() -> None:
     count = min(args.num_scenes, len(dataset))
     loader = DataLoader(dataset[:count], batch_size=16, shuffle=False)
 
-    worst = dict(start=0.0, loss=0.0, ends=0.0, oracle=0.0, one_step=0.0, seed=0.0, order=0.0)
+    worst = dict(start=0.0, loss=0.0, ends=0.0, oracle=0.0, one_step=0.0, seed=0.0, order=0.0,
+                 skip_copy=0.0, skip_start=0.0, skip_ends=0.0)
     least_spread, least_seed_change = float("inf"), float("inf")
     ade_sum, baseline_ade_sum, vehicles = 0.0, 0.0, 0
     with torch.no_grad():
@@ -114,6 +121,18 @@ def main() -> None:
             direct = trained.backbone.predict_x1(context.repeat(2), noise, 0.0).view_as(one)
             worst["one_step"] = max(worst["one_step"], (one - direct).abs().max().item())
 
+            # 4b. The optional skip: at t = 1 the prediction is the input, at t = 0 it is the
+            #     network's output, and fixed endpoints stay exact.
+            copied = predict_clean(trained.backbone, context, x1, 1.0, skip_ratio=0.3)
+            worst["skip_copy"] = max(worst["skip_copy"], (copied - x1).abs().max().item())
+            n1 = residual_space.sample_prior(context.mode, generator=torch.Generator().manual_seed(5))
+            worst["skip_start"] = max(worst["skip_start"], (
+                predict_clean(trained.backbone, context, n1, 0.0, skip_ratio=0.3)
+                - trained.backbone.predict_x1(context, n1, 0.0)).abs().max().item())
+            skipped = sample_residual(trained.backbone, context, 2, 10, generator=torch.Generator().manual_seed(7),
+                                      skip_ratio=0.3)
+            worst["skip_ends"] = max(worst["skip_ends"], skipped[:, :, [0, -1]].abs().max().item())
+
             # 5. The noisy input runs from the noise (t = 0) to the data (t = 1).
             n = x1.shape[0]
             worst["order"] = max(
@@ -131,6 +150,9 @@ def main() -> None:
     check("sampler with an exact network ends on the data [m]", worst["oracle"], 1e-5)
     check("one-step sample vs the prediction from pure noise [m]", worst["one_step"], 1e-5)
     check("noisy input at t = 0 and t = 1 [m]", worst["order"], 1e-6)
+    check("with the skip: prediction at t = 1 vs its input [m]", worst["skip_copy"], 1e-5)
+    check("with the skip: prediction at t = 0 vs the network alone [m]", worst["skip_start"], 0.0)
+    check("with the skip: sample residual at fixed endpoints [m]", worst["skip_ends"], 0.0)
     print(f"ADE on these scenes, every vehicle weighted equally: untrained flow model "
           f"{ade_sum / vehicles:.4f} m, baseline {baseline_ade_sum / vehicles:.4f} m")
     check("untrained ADE vs baseline ADE [m]", abs(ade_sum - baseline_ade_sum) / vehicles, 1e-4)
