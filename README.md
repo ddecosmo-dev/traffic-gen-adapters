@@ -101,3 +101,23 @@ scenarios. This workflow does not retrain the baseline.
 ADE and synchronized sampling-time calculations for every infiller. It includes
 model-independent PyTorch functions, metric definitions, integration examples,
 tests against the original scorer, and an evaluation-only CVAE runner.
+
+## Model checkpoints
+
+The trained weights are not in this repository. They are in the shared Drive folder
+[`traffic-gen-adapters_checkpoints`](https://drive.google.com/drive/folders/11yY2z7qyNnqyPjfgH22QanIYe2eDUh6t),
+one subfolder per model, holding the checkpoint the reported test results were computed with.
+
+| Subfolder | File | Model | Trained on | SHA-256 |
+|---|---|---|---|---|
+| `baseline_endpoint/` | `epoch=26-step=168696-val_offroad_rate=0.1509.ckpt` | TrafficDiffuser endpoint model (`HLTrafficGen`) | full official train split, 199,908 scenes | `37d9a2b1…f04549` |
+| `baseline_infiller/` | `epoch=29-step=9390-val_reg_loss_propose=1.3646.ckpt` | deterministic infiller (`TrajInfill`) | group 5% train split, 9,996 scenes | `3bde9275…5eec57` |
+| `flow_matching/` | `epoch=30.ckpt` | flow-matching infiller (`infill.flow_matching.FlowMatchingInfiller`) | group 5% train split, 9,996 scenes, from the deterministic infiller | `6628301a…4eb7fb` |
+| `cvae/` | to be added | CVAE infiller | | |
+| `diffusion/` | to be added | diffusion infiller | | |
+
+`BEST_CHECKPOINTS.json` in the same folder records how the two baseline checkpoints were selected and how to load
+them. All of them load with `<Class>.load_from_checkpoint(path, map_location="cpu", weights_only=False)` in the
+TrafficDiffuser repository at commit `ba0d5d1` with `trafficdiffuser_colab/patches/01_subset_and_eval.patch`
+applied; the flow-matching model also needs `infill.use_trafficdiffuser()` called first (see
+[`infill/README.md`](infill/README.md)).
