@@ -358,7 +358,7 @@ class InfillBackbone(nn.Module):
         s: the share of signal in x_noisy, 0 = pure noise, 1 = clean. A float,
            or a tensor (N,) with one value per vehicle. All vehicles of a scene
            should share one value: use s_per_scene[context.scene_index].
-           Flow matching passes t; diffusion passes 1 - k / T.
+           Flow matching passes t; diffusion passes sqrt(alpha_bar[k]).
         Without x_noisy and s, this is the deterministic baseline's residual.
 
         The output is multiplied by the endpoint weight of the mode, so it is 0
