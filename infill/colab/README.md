@@ -68,3 +68,10 @@ nearly identical. The epoch lines show it:
 
 If that has not happened by about epoch 10, the run is unlikely to produce diverse samples; train the
 `SKIP_RATIO = 0.3` variant as a second experiment.
+
+## Feasibility filter
+
+`FeasibilityFilter.ipynb` (built by `build_filter_notebook.py`) runs the checks, calibrates the thresholds on the
+train split and evaluates the flow-matching infiller with and without the filter. It uses the same Drive layout;
+the filter files go into `flow_matching_colab/code/infill/`. See `infill/FEASIBILITY_FILTER.md` and
+`infill/results/feasibility_filter/`.
