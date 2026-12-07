@@ -1,0 +1,80 @@
+{
+  "timestep": 0.1,
+  "acceleration_max": 36.285,
+  "speed_max": 18.462,
+  "speed_min": 0.0,
+  "map_distance": 4.0,
+  "lane_connectivity": true,
+  "contact_distance": 2.0,
+  "safe_clearance": 0.63,
+  "headway_min": 1.0,
+  "time_to_collision_min": 2.0,
+  "epsilon": 0.001,
+  "lane_half_width": 1.75,
+  "leader_alignment": 0.7,
+  "vehicle_length": 4.5,
+  "heading_speed": 1.0,
+  "weight_efficiency": 0.9,
+  "weight_headway": 1.25,
+  "weight_time_to_collision": 1.1,
+  "weight_clearance": 0.9,
+  "weight_map": 1.0,
+  "weight_smoothness": 0.08,
+  "reference_speed": 20.0,
+  "waiting_speed": 0.5,
+  "speed_window": 10,
+  "smoothness_scale": 337.577,
+  "calibration": {
+    "source": "/content/av2_group_train_5pct/train",
+    "scenes": 9996,
+    "vehicles": 95685,
+    "percentile": 99.0,
+    "largest_acceleration_quantiles_50_90_95_99_999": [
+      3.592,
+      16.103,
+      20.553,
+      36.285,
+      59.688
+    ],
+    "largest_speed_quantiles_50_90_95_99_999": [
+      1.595,
+      12.461,
+      14.704,
+      18.462,
+      23.078
+    ],
+    "smallest_clearance_quantiles_0.1_1_5_10_50": [
+      -0.464,
+      0.63,
+      0.965,
+      1.144,
+      3.698
+    ],
+    "mean_squared_acceleration_change_quantiles_50_90_95_99_999": [
+      0.497,
+      11.995,
+      45.96,
+      337.577,
+      1134.53
+    ],
+    "vehicles_with_another_vehicle_present": 95663,
+    "recorded_vehicle_pass_rate": {
+      "bounds_ok": 0.9806866279981188,
+      "map_ok": 0.9720645869258504,
+      "clearance_ok": 0.9900088833150441,
+      "headway_ok": 0.9743951507550818,
+      "time_to_collision_ok": 0.9787322986884046,
+      "hard": 0.9455818571353922,
+      "feasible": 0.9119193185974813
+    },
+    "recorded_scene_pass_rate": {
+      "bounds_ok": 0.8586434573829532,
+      "map_ok": 0.7959183673469388,
+      "clearance_ok": 0.9578831532613046,
+      "headway_ok": 0.8107242897158864,
+      "time_to_collision_ok": 0.8413365346138455,
+      "hard": 0.670968387354942,
+      "feasible": 0.5251100440176071
+    }
+  }
+}
