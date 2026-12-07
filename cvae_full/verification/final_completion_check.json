@@ -1,0 +1,97 @@
+{
+  "checked_at_utc": "2026-11-19T03:09:24.341282+00:00",
+  "model": "CVAE infiller",
+  "status": "verified",
+  "training_complete": true,
+  "evaluation_complete": true,
+  "completed_epochs": 30,
+  "global_step": 187440,
+  "train_scenarios": 199908,
+  "validation_scenarios": 1250,
+  "test_scenarios": 2499,
+  "batch_size": 32,
+  "precision": "32-true",
+  "seed": 42,
+  "sampling_seed": 123,
+  "samples_per_scene": 8,
+  "endpoint_mode": "recorded initial and final positions fixed",
+  "final_checkpoint": {
+    "path": "/content/drive/MyDrive/TrafficDiffuser/runs/cvae_full_av2_a100_seed42/checkpoints/last.ckpt",
+    "epoch": 30,
+    "global_step": 187440,
+    "sha256": "8daf0b348c9f8b33e76b10602d13c4241b8b715ea3da27c5d3f4da1f62200792"
+  },
+  "best_checkpoint": {
+    "path": "/content/drive/MyDrive/TrafficDiffuser/runs/cvae_full_av2_a100_seed42/checkpoints/best-17-112464.ckpt",
+    "epoch": 18,
+    "global_step": 112464,
+    "sha256": "0127e00c50c3e049cab85c562910848e99e47438900830961e57f60950f05491"
+  },
+  "model_and_optimizer_tensors_finite": true,
+  "configuration_and_source_verified": true,
+  "source_schema_version": 3,
+  "durable_epoch_checkpoint_records": [
+    {
+      "path": "/content/drive/MyDrive/TrafficDiffuser/runs/cvae_full_av2_a100_seed42/checkpoints/last.ckpt",
+      "epoch": 28,
+      "global_step": 174944,
+      "sha256": "954a7a6ec151e14b8bbf2a3af1a8e7973a7c8fc0fb5999a02ba1918418816ea9",
+      "model_and_optimizer_tensors_finite": true
+    },
+    {
+      "path": "/content/drive/MyDrive/TrafficDiffuser/runs/cvae_full_av2_a100_seed42/checkpoints/last.ckpt",
+      "epoch": 29,
+      "global_step": 181192,
+      "sha256": "ae05a0baaf584c4ac7f1f8f056915c0cc7cef52c6d58c6edb004c42f1454afa6",
+      "model_and_optimizer_tensors_finite": true
+    },
+    {
+      "path": "/content/drive/MyDrive/TrafficDiffuser/runs/cvae_full_av2_a100_seed42/checkpoints/last.ckpt",
+      "epoch": 30,
+      "global_step": 187440,
+      "sha256": "8daf0b348c9f8b33e76b10602d13c4241b8b715ea3da27c5d3f4da1f62200792",
+      "model_and_optimizer_tensors_finite": true
+    }
+  ],
+  "complete_model_implementation_sha256": "44eedfbeae59eaa09b295b4ae76d81aa2145ef351a79de6323b28eb1e61ec118",
+  "per_scene_csv_finite": true,
+  "per_scene_csv_matches_summary": true,
+  "test_manifest_ids_match": true,
+  "per_variant_csv_rows": {
+    "original": 2499
+  },
+  "generated_output_check": "The inference runner checks every generated batch for finite values before scoring.",
+  "timing": {
+    "all_30_completed_epoch_seconds": 67033.72749443099,
+    "optimized_continuation_completed_epochs": 19,
+    "optimized_continuation_completed_epoch_seconds": 19702.815912035003,
+    "optimized_mean_epoch_seconds": 1036.990311159737,
+    "discarded_original_epochs": [
+      28,
+      29,
+      30
+    ],
+    "discarded_original_epoch_seconds": 3113.5274933919936,
+    "replayed_epoch_seconds": 3119.039070560997,
+    "all_recorded_completed_epoch_execution_seconds_including_discarded_attempt": 70147.25498782299,
+    "optimized_epoch_execution_seconds_including_discarded_attempt": 22816.343405426996,
+    "checkpoint_recovery_note": "The original last checkpoint was stale at completed epoch 27. Original epoch-28/29/30 reports were preserved and their compute time is included separately; only those three epochs were replayed.",
+    "definition": "Epoch callback times include normal validation; setup, interrupted attempts, gaps and final evaluation are excluded. Checkpoint I/O outside the callback timer is excluded."
+  },
+  "selected_on_validation": "original",
+  "test": {
+    "original": {
+      "mean_ADE_m": 0.9231301131395518,
+      "best_of_8_ADE_m": 0.4939252657587735,
+      "energy_score_m": 0.8355378139959354,
+      "pairwise_distance_m": 0.8121150824792531,
+      "acceleration_violation_rate": 0.04705950735612404,
+      "recorded_acceleration_violation_rate": 0.05840604687367669,
+      "max_endpoint_error_m": 1.539277764095459e-05,
+      "acceleration_jsd_nats": 0.0039742523536523515,
+      "scenarios": 2499,
+      "jerk_histogram_wasserstein_m_per_s3": 6.875995620486393
+    }
+  },
+  "telemetry_csv_sha256": "615023df9eed7a55e08a76cb8fa8e2e697ddcbba80a39cf1716e2753604dab0f"
+}

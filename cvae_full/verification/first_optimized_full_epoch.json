@@ -1,0 +1,74 @@
+{
+  "recorded_at_utc": "2026-11-18T20:45:06.996Z",
+  "model": "CVAE infiller",
+  "full_training_complete": false,
+  "latest_cpu_verified_completed_epoch": 12,
+  "completed_epoch": {
+    "epoch": 12,
+    "global_step": 74976,
+    "epoch_seconds": 1032.7192935859994,
+    "val_energy_score_m": 0.8313090801239014
+  },
+  "current_gpu": "NVIDIA A100-SXM4-80GB",
+  "observed_epoch_time_ratio": 4.23046209293095,
+  "comparison_limit": "The full-epoch comparison spans different A100 memory/host profiles and different epochs. The same-device controlled implementation comparison is the separate 3.7968x short test.",
+  "configuration": {
+    "train_scenarios": 199908,
+    "validation_scenarios": 1250,
+    "test_scenarios": 2499,
+    "batch_size": 32,
+    "precision": "32-true",
+    "seed": 42,
+    "total_epochs": 30,
+    "updates_per_epoch": 6248
+  },
+  "cost_estimate": {
+    "compute_units_per_hour": 8.88,
+    "compute_units_per_epoch": 2.5473742575121316,
+    "remaining_epochs_at_reference_point": 18,
+    "training_hours_for_remaining_epochs": 5.163596467929997,
+    "compute_units_for_remaining_epochs": 45.85273663521838,
+    "excludes": "Initial dataset preparation, final evaluation, possible retries, and checkpoint I/O not included in the epoch callback timer."
+  },
+  "training_telemetry_sample": {
+    "time": "2026-11-18T20:31:51.948903+00:00",
+    "pid": 23264,
+    "cpu": "245.79999999999998",
+    "progress": {
+      "phase": "training",
+      "epoch": 12,
+      "global_step": 72000,
+      "steps_per_second": 6.182371350614319
+    },
+    "gpu_busy": 56.925233644859816,
+    "memory_mib": 26002,
+    "errors": []
+  },
+  "checkpoint_health": {
+    "checked_at_utc": "2026-11-18T20:41:56.476Z",
+    "status": "verified",
+    "device": "cpu",
+    "last_checkpoint": {
+      "epoch": 12,
+      "global_step": 74976,
+      "sha256": "626e585f2a343a7258621c7ce6b645cd1f940b1d6625de35dec0300448453272"
+    },
+    "best_checkpoint": {
+      "epoch": 12,
+      "global_step": 74976,
+      "sha256": "626e585f2a343a7258621c7ce6b645cd1f940b1d6625de35dec0300448453272"
+    },
+    "model_and_optimizer_tensors_finite": true,
+    "configuration_matches_plan": true,
+    "source_and_versions_match_plan": true,
+    "completed_epoch_reports_verified": 12,
+    "source_schema_version": 2,
+    "target_epochs": 30,
+    "target_updates": 187440
+  },
+  "previous_cvae_epoch": {
+    "epoch": 11,
+    "gpu": "NVIDIA A100-SXM4-40GB",
+    "epoch_seconds": 4368.879824153999
+  }
+}

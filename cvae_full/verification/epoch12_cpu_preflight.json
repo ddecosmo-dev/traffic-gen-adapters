@@ -1,0 +1,22 @@
+{
+  "checked_at_utc": "2026-11-18T20:41:56.476Z",
+  "status": "verified",
+  "device": "cpu",
+  "last_checkpoint": {
+    "epoch": 12,
+    "global_step": 74976,
+    "sha256": "626e585f2a343a7258621c7ce6b645cd1f940b1d6625de35dec0300448453272"
+  },
+  "best_checkpoint": {
+    "epoch": 12,
+    "global_step": 74976,
+    "sha256": "626e585f2a343a7258621c7ce6b645cd1f940b1d6625de35dec0300448453272"
+  },
+  "model_and_optimizer_tensors_finite": true,
+  "configuration_matches_plan": true,
+  "source_and_versions_match_plan": true,
+  "completed_epoch_reports_verified": 12,
+  "source_schema_version": 2,
+  "target_epochs": 30,
+  "target_updates": 187440
+}
