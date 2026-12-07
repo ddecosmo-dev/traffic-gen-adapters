@@ -1,0 +1,53 @@
+backbone_args:
+  a2a_radius: 50.0
+  a2m_radius: 150.0
+  accelerator: gpu
+  check_val_every_n_epoch: 1
+  dataset: argoverse_v2
+  devices: '1'
+  dropout: 0.1
+  head_dim: 16
+  hidden_dim: 128
+  init_timestep: 50
+  input_dim: 2
+  limit_train_batches: 1.0
+  limit_val_batches: 1.0
+  lr: 0.0001
+  max_epochs: 30
+  mode: infill
+  num_dec_layers: 2
+  num_freq_bands: 64
+  num_heads: 8
+  num_infill_steps: 60
+  num_map_layers: 1
+  num_workers: 8
+  output_dim: 2
+  persistent_workers: true
+  pin_memory: true
+  pl2m_radius: 150.0
+  pl2pl_radius: 150.0
+  plot: false
+  resume_ckpt: null
+  root: /content/av2_group_train_5pct
+  seed: 2024
+  shuffle: true
+  stop_after_epoch: null
+  test_batch_size: 32
+  test_processed_dir: null
+  test_raw_dir: null
+  train_batch_size: 32
+  train_processed_dir: null
+  train_raw_dir: null
+  val_batch_size: 32
+  val_processed_dir: null
+  val_raw_dir: null
+  weight_decay: 0.0001
+lr: 0.0001
+num_samples: 8
+sample_steps: 10
+sigma: !!python/tuple
+- 8.5
+- 4.0
+skip_ratio: 0.0
+val_sample_every: 1
+weight_decay: 0.0001
