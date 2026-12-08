@@ -42,7 +42,8 @@ loss = residual_space.masked_mse(x1_hat, x1, valid)
 - **`mode`**: which endpoints are fixed. 0 both, 1 start, 2 goal, 3 none. The baseline trains with a random mode per vehicle
   and is scored with mode 0.
 - **`x_noisy`**: the noisy residual in metres.
-- **`s`**: how much of `x_noisy` is signal, 0 = pure noise, 1 = clean. Flow matching passes `t`; diffusion passes `1 - k/T`.
+- **`s`**: how much of `x_noisy` is signal, 0 = pure noise, 1 = clean. Flow matching passes `t`; diffusion passes
+  `sqrt(alpha_bar[k])` from its noise schedule.
   Give all vehicles of a scene the same value: `s_per_scene[context.scene_index]`.
 - **Noise**: `residual_space.sample_prior(context.mode, sigma)` returns endpoint weight × sigma × standard normal noise.
   `sigma` defaults to (8.5, 4.0) m along and across the heading; each model may tune it.
@@ -55,6 +56,38 @@ loss = residual_space.masked_mse(x1_hat, x1, valid)
 
 A CVAE has no noisy input. It can use `encode_context`, `recorded_residual` and `predict_x1(context)`, and add its latent
 input in a subclass of `GenerativeInfiller`.
+
+## Diffusion
+
+The diffusion infiller keeps the same clean-residual prediction contract as the
+backbone. It adds a cosine noise schedule, masked clean-prediction loss, and a
+DDIM sampler:
+
+```python
+from infill.diffusion import DiffusionInfiller
+
+model = DiffusionInfiller.from_baseline(checkpoint_path)
+init_state, final_state = model.backbone.recorded_endpoints(data)
+samples = model.sample_trajectories(
+    data, init_state, final_state, num_samples=8, num_steps=20)
+# samples: (vehicles, 8, 60, 2), in each vehicle's local frame
+```
+
+Train with the same data and baseline checkpoint used by the other generative
+infillers:
+
+```bash
+python -m infill.train_diffusion \
+  --td_repo /path/to/TrafficDiffuser \
+  --baseline_ckpt /path/to/baseline.ckpt \
+  --root /path/to/data \
+  --output_dir /path/to/runs/diffusion
+```
+
+The command saves every epoch and resumes from the newest readable checkpoint
+when run again with the same settings. Before a full run, use
+`python -m infill.diffusion.check` to check the baseline, loss, sampler,
+endpoints, optimizer, and checkpoint contract on real scenes.
 
 ## Check
 

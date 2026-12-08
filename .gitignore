@@ -208,6 +208,14 @@ tempCodeRunnerFile.py
 # Downloaded and generated datasets
 data/
 
+# Local model checkpoints and weights
+/checkpoints/
+/runs/
+*.ckpt
+*.pt
+*.pth
+*.safetensors
+
 # Ruff stuff:
 .ruff_cache/
 
